@@ -4,11 +4,11 @@ Status: [ ] not started · [~] in progress · [x] done. MVP = M1–M4, M6, M7.
 Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 
 ## M1 — Setup: runnable skeleton and CI
-- [ ] Compose file with PostgreSQL 17; the app starts against it
-- [ ] Actuator health is UP; a Testcontainers smoke test proves it
-- [ ] Unit tests (Surefire) and integration tests (Failsafe) split; JaCoCo report
-- [ ] GitHub Actions runs `./mvnw verify` on every push and pull request
-- [ ] `.gitattributes`, `.gitignore`, `.editorconfig`, `.env.example`
+- [x] Compose file with PostgreSQL 17; the app starts against it
+- [x] Actuator health is UP; a Testcontainers smoke test proves it
+- [x] Unit tests (Surefire) and integration tests (Failsafe) split; JaCoCo report
+- [x] GitHub Actions runs `./mvnw verify` on every push and pull request
+- [x] `.gitattributes`, `.gitignore`, `.editorconfig`, `.env.example`
 - Done when: fresh clone → `docker compose up -d` → `./mvnw verify` is green, and CI is green.
 
 ## M2 — Domain and persistence
