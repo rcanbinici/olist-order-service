@@ -1,0 +1,11 @@
+# Runs the Olist import once and exits: ./mvnw spring-boot:run -Dspring-boot.run.profiles=import
+spring:
+  main:
+    web-application-type: none
+  batch:
+    job:
+      enabled: true
+
+app:
+  import:
+    input-dir: data/olist

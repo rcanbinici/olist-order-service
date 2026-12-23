@@ -21,4 +21,8 @@ public enum OrderStatus {
 		this.value = value;
 	}
 
+	public String getValue() {
+		return value;
+	}
+
 }

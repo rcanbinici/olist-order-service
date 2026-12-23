@@ -9,6 +9,11 @@ spring:
       ddl-auto: validate       # Flyway owns the schema; Hibernate only checks it
   flyway:
     enabled: true
+  batch:
+    job:
+      enabled: false           # jobs run only in the "import" profile
+    jdbc:
+      initialize-schema: never # Flyway creates the Spring Batch tables
 
 management:
   endpoints:
