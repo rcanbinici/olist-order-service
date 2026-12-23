@@ -1,0 +1,21 @@
+package io.github.rcanbinici.orders.order.domain;
+
+import jakarta.persistence.EnumeratedValue;
+
+public enum PaymentType {
+
+	CREDIT_CARD("credit_card"),
+	BOLETO("boleto"),
+	VOUCHER("voucher"),
+	DEBIT_CARD("debit_card"),
+	NOT_DEFINED("not_defined");
+
+	/** The value stored in the database, spelled as in the Olist data. */
+	@EnumeratedValue
+	private final String value;
+
+	PaymentType(String value) {
+		this.value = value;
+	}
+
+}
