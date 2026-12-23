@@ -26,5 +26,6 @@ jobs:
         continue-on-error: true
         with:
           files: target/site/jacoco/jacoco.xml
+          disable_search: true
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
