@@ -27,10 +27,10 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: all ~100k orders and related rows load on a clean database; the numbers go into the README.
 
 ## M4 — REST API
-- [ ] Create order, get order, list orders (paging, filter by status, customer, date range)
-- [ ] Order status as a state machine; illegal transitions return 409
-- [ ] Bean Validation on requests; RFC 9457 errors
-- [ ] OpenAPI UI (springdoc 3.x); controller tests
+- [x] Create order, get order, list orders (paging, filter by status, customer, date range)
+- [x] Order status as a state machine; illegal transitions return 409
+- [x] Bean Validation on requests; RFC 9457 errors
+- [x] OpenAPI UI (springdoc 3.x); controller tests
 - Done when: every endpoint has a test and appears in the OpenAPI page.
 
 ## M5 — Security
