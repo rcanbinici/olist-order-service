@@ -20,10 +20,10 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: migrations apply on an empty database and `ddl-auto=validate` passes.
 
 ## M3 — Bulk import with Spring Batch
-- [ ] Script that downloads the Olist CSVs from Kaggle into `data/` (git-ignored)
-- [ ] One Spring Batch job, one step per table in dependency order, chunk-oriented
-- [ ] Skip policy for bad rows, written to a reject log with the reason
-- [ ] Import report: rows read, written, skipped, seconds per step
+- [x] Manual Kaggle download, documented in README from Kaggle into `data/` (git-ignored)
+- [x] Spring Batch job: staging load per file (chunk-oriented), then one SQL transform
+- [x] Skip policy for bad rows, written to a reject log with the reason
+- [x] Import report: rows read, written, skipped, seconds per step
 - Done when: all ~100k orders and related rows load on a clean database; the numbers go into the README.
 
 ## M4 — REST API

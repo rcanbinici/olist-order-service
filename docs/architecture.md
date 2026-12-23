@@ -80,3 +80,25 @@ product and seller live independently, so the aggregate only refers to them thro
 delivery address is copied onto the order, so it does not change when the customer moves. A version column
 on `orders` detects two transactions changing the same order row; adding or removing only a line or a
 payment does not increase that version.
+
+## Bulk import
+
+The `import` profile runs one Spring Batch job, `olistImportJob`, and then exits.
+
+```mermaid
+flowchart LR
+    csv["7 Olist CSV files"] --> validate{"Row valid?"}
+    subgraph job ["olistImportJob"]
+        truncate["Truncate staging"] --> validate
+        validate -- yes --> staging[("staging schema<br/>text columns")]
+        staging --> transform["Transform<br/>INSERT ... SELECT<br/>one transaction"]
+        transform --> domain[("Domain tables")]
+        domain --> report["Report"]
+    end
+    validate -- no --> rejects["import-rejects.csv"]
+    report --> reportFile["import-report.md"]
+```
+
+The files are loaded unchanged into staging tables, and SQL then converts types, time zones and customers in one
+step. Every domain insert uses `ON CONFLICT DO NOTHING`, so repeating the import leaves existing rows as they are.
+Rows that refer to a rejected row, such as the items of a skipped order, are left out and counted in the report.
