@@ -12,11 +12,11 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: fresh clone → `docker compose up -d` → `./mvnw verify` is green, and CI is green.
 
 ## M2 — Domain and persistence
-- [ ] Flyway migrations for customer, seller, product, order, order_item, payment (Olist columns, proper types, FKs, indexes on FKs)
-- [ ] JPA entities and repositories in feature packages
-- [ ] Repository integration tests on PostgreSQL (Testcontainers)
-- [ ] ADR-0002: how Olist's tables map to the domain (what was kept, renamed or dropped)
-- [ ] docs/architecture.md started: ER diagram of the schema in Mermaid
+- [x] Flyway migrations for customer, seller, product, order, order_line, payment (Olist columns, proper types, FKs, indexes on FKs)
+- [x] JPA entities and repositories in feature packages
+- [x] Repository integration tests on PostgreSQL (Testcontainers)
+- [x] ADR-0002: how Olist's tables map to the domain (what was kept, renamed or dropped)
+- [x] docs/architecture.md started: ER diagram of the schema in Mermaid
 - Done when: migrations apply on an empty database and `ddl-auto=validate` passes.
 
 ## M3 — Bulk import with Spring Batch
