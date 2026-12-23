@@ -1,2 +1,8 @@
-/mvnw text eol=lf
+# LF everywhere (mvnw and shell scripts must keep LF even on Windows).
+* text=auto eol=lf
+
+# Windows scripts need CRLF.
 *.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.jar binary

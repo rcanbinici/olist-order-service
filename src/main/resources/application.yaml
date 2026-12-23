@@ -1,3 +1,17 @@
 spring:
   application:
     name: olist-order-service
+  # No datasource settings here: Spring Boot's Docker Compose support reads them from the
+  # running postgres container in compose.yaml. Tests get them from Testcontainers.
+  jpa:
+    open-in-view: false        # no lazy loading during view rendering; keep DB access in services
+    hibernate:
+      ddl-auto: validate       # Flyway owns the schema; Hibernate only checks it
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info

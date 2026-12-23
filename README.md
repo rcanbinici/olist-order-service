@@ -15,6 +15,7 @@ _Import benchmark (M3), load-test before/after (M6), Grafana dashboard (M8)._
 Requires Java 25 and Docker.
 
 ```bash
+cp .env.example .env   # then set your own database credentials
 docker compose up -d
 ./mvnw spring-boot:run
 curl http://localhost:8080/actuator/health
