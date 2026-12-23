@@ -58,10 +58,63 @@ curl http://localhost:8080/actuator/health
 
 Run all tests (Docker must be running): `./mvnw verify`
 
+## API
+Swagger UI runs at <http://localhost:8080/swagger-ui.html>; the OpenAPI document is at `/v3/api-docs`.
+
+| Method and path | Purpose | Success | Errors |
+|---|---|---|---|
+| `POST /api/orders` | Create an order with its lines and payments | 201 | 400, 422 |
+| `GET /api/orders/{id}` | Get one order | 200 | 400, 404 |
+| `GET /api/orders` | List orders by status, customer and purchase time | 200 | 400 |
+| `POST /api/orders/{id}/status-changes` | Move an order to its [next status](docs/architecture.md#order-lifecycle) | 200 | 400, 404, 409 |
+
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`).
+The examples use ids from the Olist dataset, so import it first (see [Data](#data)).
+
+Create an order. The payments must add up to price plus freight of all lines; without a `deliveryAddress`, the
+customer's address is copied:
+
+```bash
+curl -i http://localhost:8080/api/orders \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "customerId": "ff22e30958c13ffe219db7d711e8f564",
+    "lines": [{
+      "productId": "b98992ea80b467987a7fbb88e7f2076a",
+      "sellerId": "25be943a321c8938947bdaabca979a90",
+      "price": 145.00,
+      "freightValue": 21.46
+    }],
+    "payments": [{"type": "credit_card", "installments": 3, "amount": 166.46}]
+  }'
+```
+
+Get an order:
+
+```bash
+curl http://localhost:8080/api/orders/54282e97f61c23b78330c15b154c867d
+```
+
+List the orders that were purchased in August 2018 and are still marked shipped, oldest first. All filters are
+optional; `purchasedFrom` is inclusive and `purchasedTo` exclusive. A page has 20 orders by default and at most 100:
+
+```bash
+curl 'http://localhost:8080/api/orders?status=shipped&purchasedFrom=2018-08-01T00:00:00Z&purchasedTo=2018-09-01T00:00:00Z&sort=purchasedAt,asc&page=0&size=10'
+```
+
+Change the status of the order created above; its id is in the `Location` header of that response:
+
+```bash
+curl http://localhost:8080/api/orders/<id>/status-changes \
+  -H 'Content-Type: application/json' \
+  -d '{"status": "approved"}'
+```
+
 ## Design decisions
 - [ADR-0001: Technology stack](docs/adr/0001-tech-stack.md)
 - [ADR-0002: Domain model](docs/adr/0002-domain-model.md)
 - [ADR-0003: Import design](docs/adr/0003-import-design.md)
+- [ADR-0004: API design](docs/adr/0004-api-design.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),

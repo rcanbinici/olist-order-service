@@ -22,4 +22,14 @@ public enum PaymentType {
 		return value;
 	}
 
+	/** Finds the constant for a stored value; the match is exact, so "BOLETO" is unknown. */
+	public static PaymentType fromValue(String value) {
+		for (PaymentType type : values()) {
+			if (type.value.equals(value)) {
+				return type;
+			}
+		}
+		throw new IllegalArgumentException("Unknown payment type: " + value);
+	}
+
 }

@@ -113,9 +113,23 @@ public class Order {
 		return payment;
 	}
 
-	/** Sets the status without checking whether the transition is allowed. */
-	public void changeStatus(OrderStatus newStatus) {
+	/**
+	 * Moves the order to the next status and records when it was approved, shipped or delivered.
+	 * @throws IllegalStatusTransitionException if the lifecycle does not allow the change
+	 */
+	public void changeStatus(OrderStatus newStatus, Instant changedAt) {
+		if (!status.canChangeTo(newStatus)) {
+			throw new IllegalStatusTransitionException(status, newStatus);
+		}
 		this.status = newStatus;
+		switch (newStatus) {
+			case APPROVED -> this.approvedAt = changedAt;
+			case SHIPPED -> this.deliveredToCarrierAt = changedAt;
+			case DELIVERED -> this.deliveredToCustomerAt = changedAt;
+			default -> {
+				// The other statuses have no timestamp of their own.
+			}
+		}
 	}
 
 	public String getId() {
