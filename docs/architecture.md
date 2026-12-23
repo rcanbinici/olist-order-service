@@ -102,3 +102,31 @@ flowchart LR
 The files are loaded unchanged into staging tables, and SQL then converts types, time zones and customers in one
 step. Every domain insert uses `ON CONFLICT DO NOTHING`, so repeating the import leaves existing rows as they are.
 Rows that refer to a rejected row, such as the items of a skipped order, are left out and counted in the report.
+
+## Order lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> created
+    created --> approved
+    created --> canceled
+    approved --> invoiced
+    approved --> canceled
+    approved --> unavailable
+    invoiced --> processing
+    invoiced --> canceled
+    invoiced --> unavailable
+    processing --> shipped
+    processing --> canceled
+    processing --> unavailable
+    shipped --> delivered
+    shipped --> canceled
+    delivered --> [*]
+    canceled --> [*]
+    unavailable --> [*]
+```
+
+`OrderStatus` holds these transitions and `Order.changeStatus` enforces them; any other change is answered with
+409, including a change to the current status. Entering `approved`, `shipped` or `delivered` records the time in
+`approved_at`, `delivered_to_carrier_at` or `delivered_to_customer_at`. Imported orders keep the status and
+timestamps of the source, even where they do not fit this lifecycle.

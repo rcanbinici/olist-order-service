@@ -1,0 +1,157 @@
+package io.github.rcanbinici.orders.order.application;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import io.github.rcanbinici.orders.customer.domain.Customer;
+import io.github.rcanbinici.orders.customer.domain.CustomerRepository;
+import io.github.rcanbinici.orders.order.application.UnknownReferenceException.UnknownReference;
+import io.github.rcanbinici.orders.order.domain.Order;
+import io.github.rcanbinici.orders.order.domain.OrderIds;
+import io.github.rcanbinici.orders.order.domain.OrderRepository;
+import io.github.rcanbinici.orders.order.domain.OrderStatus;
+import io.github.rcanbinici.orders.product.domain.Product;
+import io.github.rcanbinici.orders.product.domain.ProductRepository;
+import io.github.rcanbinici.orders.seller.domain.Seller;
+import io.github.rcanbinici.orders.seller.domain.SellerRepository;
+import io.github.rcanbinici.orders.shared.Address;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Maps entities to response records inside the transaction, because lazy associations cannot load after it. */
+@Service
+public class OrderService {
+
+	private final OrderRepository orders;
+
+	private final CustomerRepository customers;
+
+	private final ProductRepository products;
+
+	private final SellerRepository sellers;
+
+	private final Clock clock;
+
+	public OrderService(OrderRepository orders, CustomerRepository customers, ProductRepository products,
+			SellerRepository sellers, Clock clock) {
+		this.orders = orders;
+		this.customers = customers;
+		this.products = products;
+		this.sellers = sellers;
+		this.clock = clock;
+	}
+
+	@Transactional
+	public OrderDetail create(CreateOrderCommand command) {
+		Set<String> productIds = distinct(command.lines(), CreateOrderCommand.Line::productId);
+		Set<String> sellerIds = distinct(command.lines(), CreateOrderCommand.Line::sellerId);
+		Customer customer = customers.findById(command.customerId()).orElse(null);
+		Map<String, Product> productsById = byId(products.findAllById(productIds), Product::getId);
+		Map<String, Seller> sellersById = byId(sellers.findAllById(sellerIds), Seller::getId);
+
+		List<UnknownReference> unknown = new ArrayList<>();
+		if (customer == null) {
+			unknown.add(new UnknownReference("customer", command.customerId()));
+		}
+		addMissing(unknown, "product", productIds, productsById);
+		addMissing(unknown, "seller", sellerIds, sellersById);
+		if (!unknown.isEmpty()) {
+			throw new UnknownReferenceException(unknown);
+		}
+		requirePaymentsToMatchLines(command);
+
+		Order order = new Order(OrderIds.newId(), customer, OrderStatus.CREATED, clock.instant(),
+				deliveryAddress(command.deliveryAddress(), customer));
+		for (CreateOrderCommand.Line line : command.lines()) {
+			order.addLine(productsById.get(line.productId()), sellersById.get(line.sellerId()),
+					toDatabasePrecision(line.shippingLimitAt()), money(line.price()), money(line.freightValue()));
+		}
+		for (CreateOrderCommand.Payment payment : command.payments()) {
+			order.addPayment(payment.type(), payment.installments(), money(payment.amount()));
+		}
+		return OrderDetail.from(orders.save(order));
+	}
+
+	@Transactional(readOnly = true)
+	public OrderDetail get(String orderId) {
+		return OrderDetail.from(find(orderId));
+	}
+
+	@Transactional(readOnly = true)
+	public Page<OrderSummary> list(OrderFilter filter, Pageable pageable) {
+		return orders.findAll(OrderSpecifications.matching(filter), pageable).map(OrderSummary::from);
+	}
+
+	@Transactional
+	public OrderDetail changeStatus(String orderId, OrderStatus newStatus) {
+		Order order = find(orderId);
+		order.changeStatus(newStatus, clock.instant());
+		return OrderDetail.from(order);
+	}
+
+	private Order find(String orderId) {
+		return orders.findById(orderId).orElseThrow(() -> new OrderNotFoundException(orderId));
+	}
+
+	private static void requirePaymentsToMatchLines(CreateOrderCommand command) {
+		BigDecimal orderTotal = money(command.lines()
+			.stream()
+			.map(line -> line.price().add(line.freightValue()))
+			.reduce(BigDecimal.ZERO, BigDecimal::add));
+		BigDecimal paymentsTotal = money(command.payments()
+			.stream()
+			.map(CreateOrderCommand.Payment::amount)
+			.reduce(BigDecimal.ZERO, BigDecimal::add));
+		if (orderTotal.compareTo(paymentsTotal) != 0) {
+			throw new PaymentTotalMismatchException(orderTotal, paymentsTotal);
+		}
+	}
+
+	private static Address deliveryAddress(Address requested, Customer customer) {
+		if (requested != null) {
+			return requested;
+		}
+		Address address = customer.getAddress();
+		if (address == null || address.zipCodePrefix() == null || address.city() == null || address.state() == null) {
+			throw new DeliveryAddressRequiredException(customer.getId());
+		}
+		return address;
+	}
+
+	// The same scale as the numeric(12,2) columns, so a create response equals a later read. The API has
+	// already rejected more than two fraction digits, so rounding here would be a bug.
+	private static BigDecimal money(BigDecimal amount) {
+		return amount.setScale(2, RoundingMode.UNNECESSARY);
+	}
+
+	private static Instant toDatabasePrecision(Instant instant) {
+		return instant == null ? null : instant.truncatedTo(ChronoUnit.MICROS);
+	}
+
+	private static Set<String> distinct(List<CreateOrderCommand.Line> lines,
+			Function<CreateOrderCommand.Line, String> id) {
+		return lines.stream().map(id).collect(Collectors.toCollection(LinkedHashSet::new));
+	}
+
+	private static <T> Map<String, T> byId(List<T> entities, Function<T, String> id) {
+		return entities.stream().collect(Collectors.toMap(id, Function.identity()));
+	}
+
+	private static void addMissing(List<UnknownReference> unknown, String type, Set<String> ids,
+			Map<String, ?> found) {
+		ids.stream().filter(id -> !found.containsKey(id)).forEach(id -> unknown.add(new UnknownReference(type, id)));
+	}
+
+}

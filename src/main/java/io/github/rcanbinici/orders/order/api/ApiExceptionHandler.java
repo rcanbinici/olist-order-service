@@ -1,0 +1,201 @@
+package io.github.rcanbinici.orders.order.api;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+import io.github.rcanbinici.orders.order.application.DeliveryAddressRequiredException;
+import io.github.rcanbinici.orders.order.application.OrderNotFoundException;
+import io.github.rcanbinici.orders.order.application.PaymentTotalMismatchException;
+import io.github.rcanbinici.orders.order.application.UnknownReferenceException;
+import io.github.rcanbinici.orders.order.domain.IllegalStatusTransitionException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterErrors;
+import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import tools.jackson.core.JacksonException;
+
+/** Answers every error with an RFC 9457 problem whose type is a URN of this service. */
+@RestControllerAdvice
+class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+	private static final String TYPE_PREFIX = "urn:olist-order-service:problem:";
+
+	private static final URI BLANK_TYPE = URI.create("about:blank");
+
+	@ExceptionHandler
+	ProblemDetail handle(OrderNotFoundException ex) {
+		return problem(HttpStatus.NOT_FOUND, "order-not-found", "Order not found", ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(IllegalStatusTransitionException ex) {
+		ProblemDetail problem = problem(HttpStatus.CONFLICT, "illegal-status-transition", "Illegal status transition",
+				ex.getMessage());
+		problem.setProperty("currentStatus", ex.getCurrentStatus());
+		problem.setProperty("requestedStatus", ex.getRequestedStatus());
+		problem.setProperty("allowedStatuses", ex.getAllowedStatuses());
+		return problem;
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(OptimisticLockingFailureException ex) {
+		return problem(HttpStatus.CONFLICT, "concurrent-modification", "Concurrent modification",
+				"Another request changed the order at the same time. Read it again before retrying.");
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(UnknownReferenceException ex) {
+		ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "unknown-reference", "Unknown reference",
+				ex.getMessage());
+		problem.setProperty("unknownReferences", ex.getUnknownReferences());
+		return problem;
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(PaymentTotalMismatchException ex) {
+		ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "payment-total-mismatch",
+				"Payment total mismatch", ex.getMessage());
+		problem.setProperty("orderTotal", ex.getOrderTotal());
+		problem.setProperty("paymentsTotal", ex.getPaymentsTotal());
+		return problem;
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(DeliveryAddressRequiredException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "delivery-address-required", "Delivery address required",
+				ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(InvalidParameterException ex) {
+		return invalidParameter(ex.getMessage());
+	}
+
+	// The cause is logged but not sent: it can reveal internals.
+	@ExceptionHandler
+	ProblemDetail handleUnexpected(Exception ex) {
+		log.error("Unexpected error", ex);
+		return problem(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal error",
+				"The request could not be processed.");
+	}
+
+	@Override
+	protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		return validationFailed(ex, toInvalidFields(ex.getFieldErrors()), headers, status, request);
+	}
+
+	// Spring throws this one instead when a path or query parameter of the same method has a constraint.
+	@Override
+	protected ResponseEntity<Object> handleHandlerMethodValidationException(HandlerMethodValidationException ex,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		List<InvalidField> errors = new ArrayList<>();
+		for (ParameterValidationResult result : ex.getParameterValidationResults()) {
+			if (result instanceof ParameterErrors bodyErrors) {
+				errors.addAll(toInvalidFields(bodyErrors.getFieldErrors()));
+			}
+			else {
+				String parameter = result.getMethodParameter().getParameterName();
+				result.getResolvableErrors()
+					.forEach(error -> errors.add(new InvalidField(parameter, error.getDefaultMessage())));
+			}
+		}
+		return validationFailed(ex, errors, headers, status, request);
+	}
+
+	@Override
+	protected ResponseEntity<Object> handleTypeMismatch(TypeMismatchException ex, HttpHeaders headers,
+			HttpStatusCode status, WebRequest request) {
+		String parameter = ex instanceof MethodArgumentTypeMismatchException mismatch ? mismatch.getName()
+				: ex.getPropertyName();
+		return handleExceptionInternal(ex, invalidParameter("Parameter '%s' has an invalid value".formatted(parameter)),
+				headers, status, request);
+	}
+
+	@Override
+	protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		String field = ex.getCause() instanceof JacksonException cause ? fieldPath(cause) : "";
+		String detail = field.isEmpty() ? "The request body is missing or is not valid JSON"
+				: "The request body has an invalid value at '%s'".formatted(field);
+		return handleExceptionInternal(ex,
+				problem(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", detail), headers, status,
+				request);
+	}
+
+	/** Gives the errors Spring describes itself, such as 405 or 415, a type named after their status. */
+	@Override
+	protected ResponseEntity<Object> createResponseEntity(Object body, HttpHeaders headers, HttpStatusCode statusCode,
+			WebRequest request) {
+		if (body instanceof ProblemDetail problem && (problem.getType() == null || problem.getType().equals(BLANK_TYPE))
+				&& statusCode instanceof HttpStatus status) {
+			problem.setType(URI.create(TYPE_PREFIX + status.name().toLowerCase(Locale.ROOT).replace('_', '-')));
+		}
+		return super.createResponseEntity(body, headers, statusCode, request);
+	}
+
+	private ResponseEntity<Object> validationFailed(Exception ex, List<InvalidField> errors, HttpHeaders headers,
+			HttpStatusCode status, WebRequest request) {
+		ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "validation-failed", "Validation failed",
+				"The request has invalid fields.");
+		// Validators report in no fixed order.
+		problem.setProperty("errors",
+				errors.stream()
+					.sorted(Comparator.comparing(InvalidField::field).thenComparing(InvalidField::message))
+					.toList());
+		return handleExceptionInternal(ex, problem, headers, status, request);
+	}
+
+	private static List<InvalidField> toInvalidFields(List<FieldError> errors) {
+		return errors.stream().map(error -> new InvalidField(error.getField(), error.getDefaultMessage())).toList();
+	}
+
+	private static String fieldPath(JacksonException ex) {
+		StringBuilder path = new StringBuilder();
+		for (JacksonException.Reference reference : ex.getPath()) {
+			if (reference.getPropertyName() == null) {
+				path.append('[').append(reference.getIndex()).append(']');
+			}
+			else {
+				path.append(path.isEmpty() ? "" : ".").append(reference.getPropertyName());
+			}
+		}
+		return path.toString();
+	}
+
+	private static ProblemDetail invalidParameter(String detail) {
+		return problem(HttpStatus.BAD_REQUEST, "invalid-parameter", "Invalid parameter", detail);
+	}
+
+	private static ProblemDetail problem(HttpStatus status, String name, String title, String detail) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+		problem.setType(URI.create(TYPE_PREFIX + name));
+		problem.setTitle(title);
+		return problem;
+	}
+
+	record InvalidField(String field, String message) {
+	}
+
+}

@@ -7,6 +7,15 @@ spring:
     open-in-view: false        # no lazy loading during view rendering; keep DB access in services
     hibernate:
       ddl-auto: validate       # Flyway owns the schema; Hibernate only checks it
+  data:
+    web:
+      pageable:
+        default-page-size: 20
+        max-page-size: 100
+        serialization-mode: via_dto # stable page format, not the internals of PageImpl
+  web:
+    locale: en                 # validation messages must not depend on the machine or the client
+    locale-resolver: fixed
   flyway:
     enabled: true
   batch:

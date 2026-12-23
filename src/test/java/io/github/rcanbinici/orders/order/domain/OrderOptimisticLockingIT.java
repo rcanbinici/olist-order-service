@@ -56,8 +56,8 @@ class OrderOptimisticLockingIT {
 	void secondOfTwoConcurrentChangesFails() {
 		Order first = orders.findById(order.getId()).orElseThrow();
 		Order second = orders.findById(order.getId()).orElseThrow();
-		first.changeStatus(OrderStatus.APPROVED);
-		second.changeStatus(OrderStatus.CANCELED);
+		first.changeStatus(OrderStatus.APPROVED, TestData.PURCHASED_AT);
+		second.changeStatus(OrderStatus.CANCELED, TestData.PURCHASED_AT);
 
 		orders.save(first);
 
