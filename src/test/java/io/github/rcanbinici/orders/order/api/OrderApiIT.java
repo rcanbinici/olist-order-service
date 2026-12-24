@@ -4,18 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.net.URI;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 
 import io.github.rcanbinici.orders.TestData;
 import io.github.rcanbinici.orders.TestcontainersConfiguration;
 import io.github.rcanbinici.orders.customer.domain.Customer;
 import io.github.rcanbinici.orders.customer.domain.CustomerRepository;
+import io.github.rcanbinici.orders.order.domain.Order;
 import io.github.rcanbinici.orders.order.domain.OrderIds;
 import io.github.rcanbinici.orders.order.domain.OrderRepository;
 import io.github.rcanbinici.orders.product.domain.Category;
@@ -32,8 +41,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,8 +63,18 @@ class OrderApiIT {
 
 	private static final String PROBLEM = "urn:olist-order-service:problem:";
 
+	private static final KeyPair KEYS = rsaKeys();
+
+	private static final JwtEncoder TOKENS = NimbusJwtEncoder
+		.withKeyPair((RSAPublicKey) KEYS.getPublic(), (RSAPrivateKey) KEYS.getPrivate())
+		.build();
+
 	@TestBean
 	private Clock clock;
+
+	/** Trusts the key of this test instead of the keys of a Keycloak realm. */
+	@TestBean
+	private JwtDecoder jwtDecoder;
 
 	@LocalServerPort
 	private int port;
@@ -86,9 +112,13 @@ class OrderApiIT {
 		return Clock.fixed(Instant.parse(NOW), ZoneOffset.UTC);
 	}
 
+	static JwtDecoder jwtDecoder() {
+		return NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEYS.getPublic()).build();
+	}
+
 	@BeforeEach
 	void seed() {
-		client = RestTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
+		client = clientOf("ADMIN", Map.of());
 		customer = customers.save(TestData.customer());
 		Category translated = categories.save(TestData.category());
 		Category untranslated = categories.save(new Category("pc_gamer", null));
@@ -263,6 +293,122 @@ class OrderApiIT {
 			.expectBody()
 			.jsonPath("$.type").isEqualTo(PROBLEM + "concurrent-modification");
 		get(location).expectBody().jsonPath("$.status").isEqualTo("created");
+	}
+
+	@Test
+	void theListContainsOnlyVisibleOrders() {
+		Customer other = customers.save(TestData.customer());
+		Seller first = twoSellers.get(0);
+		Seller second = twoSellers.get(1);
+		// The first seller has two lines in one order, which a join would count twice.
+		Order mixed = saveOrder(customer, first, first, second);
+		Order ofFirst = saveOrder(other, first);
+		Order ofSecond = saveOrder(other, second);
+
+		RestTestClient admin = client;
+		assertListed(admin, "", mixed, ofFirst, ofSecond);
+		assertListed(admin, "customerId=" + other.getId(), ofFirst, ofSecond);
+
+		client = clientOf("CUSTOMER", Map.of("customer_id", customer.getId()));
+		assertListed(client, "", mixed);
+		assertListed(client, "customerId=" + customer.getId(), mixed);
+		assertListed(client, "customerId=" + other.getId());
+
+		client = clientOf("SELLER", Map.of("seller_id", first.getId()));
+		assertListed(client, "", mixed, ofFirst);
+		assertListed(client, "customerId=" + other.getId(), ofFirst);
+		get("/api/orders?size=1&page=1").expectBody()
+			.jsonPath("$.content.length()").isEqualTo(1)
+			.jsonPath("$.page.totalElements").isEqualTo(2)
+			.jsonPath("$.page.totalPages").isEqualTo(2);
+	}
+
+	@Test
+	void aCustomerOrdersOnlyForThemselves() {
+		client = clientOf("CUSTOMER", Map.of("customer_id", customer.getId()));
+		URI location = createOrder();
+		get(location).expectStatus().isOk();
+
+		customer = customers.save(TestData.customer());
+		post("/api/orders", orderJson(twoProducts.get(1).getId(), "35.50")).expectStatus()
+			.isForbidden()
+			.expectBody()
+			.jsonPath("$.type").isEqualTo(PROBLEM + "forbidden");
+		assertThat(orders.count()).isEqualTo(1);
+	}
+
+	@Test
+	void anExpiredTokenOrOneSignedWithAnotherKeyIsUnauthorized() {
+		Instant now = Instant.now();
+		String expired = token(TOKENS, "ADMIN", Map.of(), now.minusSeconds(600));
+		KeyPair otherKeys = rsaKeys();
+		String foreign = token(NimbusJwtEncoder
+			.withKeyPair((RSAPublicKey) otherKeys.getPublic(), (RSAPrivateKey) otherKeys.getPrivate())
+			.build(), "ADMIN", Map.of(), now.plusSeconds(600));
+
+		for (String token : List.of(expired, foreign)) {
+			client = clientWith(token);
+			get("/api/orders").expectStatus()
+				.isUnauthorized()
+				.expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+				.expectBody()
+				.jsonPath("$.type").isEqualTo(PROBLEM + "unauthorized");
+		}
+	}
+
+	private void assertListed(RestTestClient caller, String query, Order... expected) {
+		List<String> ids = new ArrayList<>();
+		caller.get()
+			.uri("/api/orders?" + query)
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody()
+			.jsonPath("$.page.totalElements").isEqualTo(expected.length)
+			.jsonPath("$.content[*].id").value(listed -> ((List<?>) listed).forEach(id -> ids.add((String) id)));
+		assertThat(ids).containsExactlyInAnyOrderElementsOf(Stream.of(expected).map(Order::getId).toList());
+	}
+
+	private Order saveOrder(Customer orderCustomer, Seller... lineSellers) {
+		Order order = TestData.order(orderCustomer);
+		for (Seller seller : lineSellers) {
+			order.addLine(twoProducts.get(0), seller, null, TestData.money("10.00"), TestData.money("2.50"));
+		}
+		return orders.save(order);
+	}
+
+	private RestTestClient clientOf(String role, Map<String, String> ids) {
+		return clientWith(token(TOKENS, role, ids, Instant.now().plusSeconds(600)));
+	}
+
+	private RestTestClient clientWith(String token) {
+		return RestTestClient.bindToServer()
+			.baseUrl("http://localhost:" + port)
+			.defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+			.build();
+	}
+
+	/** The same claims as in a token from Keycloak. */
+	private static String token(JwtEncoder encoder, String role, Map<String, String> ids, Instant expiresAt) {
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+			.subject("user")
+			.issuedAt(expiresAt.minusSeconds(900))
+			.expiresAt(expiresAt)
+			.claim("realm_access", Map.of("roles", List.of(role)))
+			.claims(all -> all.putAll(ids))
+			.build();
+		return encoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+	}
+
+	private static KeyPair rsaKeys() {
+		try {
+			KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+			generator.initialize(2048);
+			return generator.generateKeyPair();
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	private URI createOrder() {

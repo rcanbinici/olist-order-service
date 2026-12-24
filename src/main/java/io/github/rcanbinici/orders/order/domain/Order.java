@@ -114,13 +114,21 @@ public class Order {
 	}
 
 	/**
+	 * Checks a status change without making it.
+	 * @throws IllegalStatusTransitionException if the lifecycle does not allow the change
+	 */
+	public void requireChangeAllowed(OrderStatus newStatus) {
+		if (!status.canChangeTo(newStatus)) {
+			throw new IllegalStatusTransitionException(status, newStatus);
+		}
+	}
+
+	/**
 	 * Moves the order to the next status and records when it was approved, shipped or delivered.
 	 * @throws IllegalStatusTransitionException if the lifecycle does not allow the change
 	 */
 	public void changeStatus(OrderStatus newStatus, Instant changedAt) {
-		if (!status.canChangeTo(newStatus)) {
-			throw new IllegalStatusTransitionException(status, newStatus);
-		}
+		requireChangeAllowed(newStatus);
 		this.status = newStatus;
 		switch (newStatus) {
 			case APPROVED -> this.approvedAt = changedAt;

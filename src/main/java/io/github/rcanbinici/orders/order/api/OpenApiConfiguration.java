@@ -9,16 +9,38 @@ import java.util.stream.Stream;
 import io.github.rcanbinici.orders.order.domain.OrderStatus;
 import io.github.rcanbinici.orders.order.domain.PaymentType;
 import io.swagger.v3.core.converter.ModelConverter;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.security.OAuthFlow;
+import io.swagger.v3.oas.models.security.OAuthFlows;
+import io.swagger.v3.oas.models.security.Scopes;
+import io.swagger.v3.oas.models.security.SecurityScheme;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.JavaType;
 
-/** Documents the domain enums with their JSON values; springdoc would list the Java constant names. */
 @Configuration(proxyBeanMethods = false)
 class OpenApiConfiguration {
 
+	static final String SECURITY_SCHEME = "keycloak";
+
+	/** Lets Swagger UI log in at the realm that issues the tokens. */
+	@Bean
+	OpenAPI openApi(@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuerUri) {
+		String endpoint = issuerUri + "/protocol/openid-connect";
+		OAuthFlow flow = new OAuthFlow().authorizationUrl(endpoint + "/auth")
+			.tokenUrl(endpoint + "/token")
+			.scopes(new Scopes());
+		SecurityScheme scheme = new SecurityScheme().type(SecurityScheme.Type.OAUTH2)
+			.description("Authorization code flow with PKCE")
+			.flows(new OAuthFlows().authorizationCode(flow));
+		return new OpenAPI().components(new Components().addSecuritySchemes(SECURITY_SCHEME, scheme));
+	}
+
+	/** Documents the domain enums with their JSON values; springdoc would list the Java constant names. */
 	@Bean
 	ModelConverter enumValuesConverter() {
 		return (type, context, chain) -> {

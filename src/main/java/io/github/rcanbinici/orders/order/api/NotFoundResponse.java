@@ -15,7 +15,7 @@ import org.springframework.http.ProblemDetail;
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 @ApiResponse(responseCode = "404",
-		description = "The order does not exist",
+		description = "The order does not exist, or the caller may not see it",
 		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 				schema = @Schema(implementation = ProblemDetail.class)))
 @interface NotFoundResponse {

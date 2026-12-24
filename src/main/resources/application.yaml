@@ -16,6 +16,13 @@ spring:
   web:
     locale: en                 # validation messages must not depend on the machine or the client
     locale-resolver: fixed
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # The signing keys are fetched when the first token arrives, so the application starts without Keycloak.
+          issuer-uri: http://localhost:8180/realms/olist
+          audiences: olist-order-service
   flyway:
     enabled: true
   batch:
@@ -23,6 +30,12 @@ spring:
       enabled: false           # jobs run only in the "import" profile
     jdbc:
       initialize-schema: never # Flyway creates the Spring Batch tables
+
+springdoc:
+  swagger-ui:
+    oauth:
+      client-id: olist-order-service-swagger
+      use-pkce-with-authorization-code-grant: true
 
 management:
   endpoints:

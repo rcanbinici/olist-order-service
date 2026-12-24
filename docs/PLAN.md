@@ -34,9 +34,9 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: every endpoint has a test and appears in the OpenAPI page.
 
 ## M5 — Security
-- [ ] Keycloak in Compose with a realm export; roles CUSTOMER, SELLER, ADMIN
-- [ ] Resource server with JWT; method-level rules (customers see only their orders)
-- [ ] Security tests for allowed and denied cases
+- [x] Keycloak in Compose with a realm export; roles CUSTOMER, SELLER, ADMIN
+- [x] Resource server with JWT; per-order rules in the application layer (customers see only their orders)
+- [x] Security tests for allowed and denied cases
 - Done when: an unauthenticated call is 401, a wrong role is 403, both tested.
 
 ## M6 — Performance
