@@ -130,3 +130,56 @@ stateDiagram-v2
 409, including a change to the current status. Entering `approved`, `shipped` or `delivered` records the time in
 `approved_at`, `delivered_to_carrier_at` or `delivered_to_customer_at`. Imported orders keep the status and
 timestamps of the source, even where they do not fit this lifecycle.
+
+## Security
+
+Keycloak authenticates the users and issues JWT access tokens. The service is an OAuth2 resource server: it keeps no
+sessions and has no user table. A token carries the user's realm roles and, copied from user attributes that only
+Keycloak admins can edit, the `customer_id` or `seller_id` the user acts for.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Client as Client (Swagger UI, curl)
+    participant Keycloak
+    participant API as Order service
+    participant DB as PostgreSQL
+    User->>Client: Log in
+    Client->>Keycloak: Request a token
+    Keycloak-->>Client: Access token (JWT signed by the realm)
+    Client->>API: GET /api/orders/{id} with the bearer token
+    opt Signing keys not cached
+        API->>Keycloak: Fetch the realm's public keys (JWKS)
+        Keycloak-->>API: Public keys
+    end
+    API->>API: Check signature, issuer, expiry and audience
+    Note over API: Invalid token: 401
+    API->>API: Check the role for this endpoint
+    Note over API: Unsuitable role or missing id claim: 403
+    API->>DB: Load the order
+    DB-->>API: Order
+    API->>API: Check that the caller may see it
+    Note over API: Not visible: 404
+    API-->>Client: 200 with the order
+```
+
+The filter chain checks the token and the role before the request body is read. The rules about single orders are in
+`OrderAccess` in the application layer, which gets the caller as an `Actor` and does not depend on Spring Security.
+
+| Operation | CUSTOMER | SELLER | ADMIN |
+|---|---|---|---|
+| Create an order | for themselves | no | for anyone |
+| Get or list orders | own orders | orders with at least one of their lines | all |
+| Change to `approved` or `delivered` | no | no | yes |
+| Change to `invoiced`, `processing`, `shipped` or `unavailable` | no | if every line is theirs | yes |
+| Change to `canceled` | own orders, until they are shipped | no | yes |
+
+A user with several roles has the rights of all of them. The admin stands in for the payment provider and the carrier,
+which are not part of this system. An order the caller may not see is answered with 404, exactly like one that does not
+exist, so the API does not reveal which ids are real.
+
+A status change is checked in this order:
+
+1. The caller can see the order, otherwise 404.
+2. The lifecycle allows the change, otherwise 409: nobody could make it now.
+3. The caller is permitted to make it, otherwise 403: somebody else could.

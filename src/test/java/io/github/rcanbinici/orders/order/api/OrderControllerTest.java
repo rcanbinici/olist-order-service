@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -12,29 +13,39 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import io.github.rcanbinici.orders.order.application.Actor;
 import io.github.rcanbinici.orders.order.application.CreateOrderCommand;
 import io.github.rcanbinici.orders.order.application.DeliveryAddressRequiredException;
+import io.github.rcanbinici.orders.order.application.OrderCreationNotPermittedException;
 import io.github.rcanbinici.orders.order.application.OrderDetail;
 import io.github.rcanbinici.orders.order.application.OrderFilter;
 import io.github.rcanbinici.orders.order.application.OrderNotFoundException;
 import io.github.rcanbinici.orders.order.application.OrderService;
 import io.github.rcanbinici.orders.order.application.OrderSummary;
 import io.github.rcanbinici.orders.order.application.PaymentTotalMismatchException;
+import io.github.rcanbinici.orders.order.application.Role;
+import io.github.rcanbinici.orders.order.application.StatusChangeNotPermittedException;
 import io.github.rcanbinici.orders.order.application.UnknownReferenceException;
 import io.github.rcanbinici.orders.order.application.UnknownReferenceException.UnknownReference;
 import io.github.rcanbinici.orders.order.domain.IllegalStatusTransitionException;
 import io.github.rcanbinici.orders.order.domain.OrderStatus;
 import io.github.rcanbinici.orders.order.domain.PaymentType;
 import io.github.rcanbinici.orders.shared.Address;
+import io.github.rcanbinici.orders.shared.security.SecurityConfiguration;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,11 +53,16 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 @WebMvcTest(OrderController.class)
+@Import(SecurityConfiguration.class)
 class OrderControllerTest {
 
 	private static final String ORDER_ID = "a".repeat(32);
@@ -58,6 +74,10 @@ class OrderControllerTest {
 	private static final String SELLER_ID = "d".repeat(32);
 
 	private static final Instant PURCHASED_AT = Instant.parse("2018-03-01T10:15:30Z");
+
+	private static final Actor CUSTOMER = new Actor("user", Set.of(Role.CUSTOMER), CUSTOMER_ID, null);
+
+	private static final Actor ADMIN = new Actor("user", Set.of(Role.ADMIN), null, null);
 
 	private static final String VALID_ORDER = """
 			{
@@ -81,7 +101,7 @@ class OrderControllerTest {
 
 	@Test
 	void createReturns201WithLocationAndDetail() {
-		given(orderService.create(any())).willReturn(detail(OrderStatus.CREATED));
+		given(orderService.create(any(), any())).willReturn(detail(OrderStatus.CREATED));
 
 		MvcTestResult result = create(VALID_ORDER);
 
@@ -101,7 +121,7 @@ class OrderControllerTest {
 				}
 				""".formatted(ORDER_ID, CUSTOMER_ID, PRODUCT_ID, SELLER_ID));
 		then(orderService).should()
-			.create(new CreateOrderCommand(CUSTOMER_ID, new Address("01310", "sao paulo", "SP"),
+			.create(CUSTOMER, new CreateOrderCommand(CUSTOMER_ID, new Address("01310", "sao paulo", "SP"),
 					List.of(new CreateOrderCommand.Line(PRODUCT_ID, SELLER_ID, new BigDecimal("10.50"),
 							new BigDecimal("2.00"), Instant.parse("2018-03-05T00:00:00Z"))),
 					List.of(new CreateOrderCommand.Payment(PaymentType.CREDIT_CARD, 3, new BigDecimal("12.50")))));
@@ -109,12 +129,12 @@ class OrderControllerTest {
 
 	@Test
 	void createWithoutDeliveryAddressPassesNull() {
-		given(orderService.create(any())).willReturn(detail(OrderStatus.CREATED));
+		given(orderService.create(any(), any())).willReturn(detail(OrderStatus.CREATED));
 
 		assertThat(create(VALID_ORDER.replaceAll("\"deliveryAddress.*\n", ""))).hasStatus(HttpStatus.CREATED);
 
 		ArgumentCaptor<CreateOrderCommand> command = ArgumentCaptor.captor();
-		then(orderService).should().create(command.capture());
+		then(orderService).should().create(eq(CUSTOMER), command.capture());
 		assertThat(command.getValue().deliveryAddress()).isNull();
 	}
 
@@ -163,7 +183,7 @@ class OrderControllerTest {
 
 	@Test
 	void createAcceptsTheMaximumNumberOfItems() {
-		given(orderService.create(any())).willReturn(detail(OrderStatus.CREATED));
+		given(orderService.create(any(), any())).willReturn(detail(OrderStatus.CREATED));
 		String line = "{\"productId\": \"%s\", \"sellerId\": \"%s\", \"price\": 0, \"freightValue\": 0}"
 			.formatted(PRODUCT_ID, SELLER_ID);
 		String payment = "{\"type\": \"voucher\", \"installments\": 1, \"amount\": 0}";
@@ -176,6 +196,7 @@ class OrderControllerTest {
 	void validationMessagesAreAlwaysEnglish() {
 		MvcTestResult result = mvc.post()
 			.uri("/api/orders")
+			.with(customer())
 			.header("Accept-Language", "tr")
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{}")
@@ -207,7 +228,7 @@ class OrderControllerTest {
 
 	@Test
 	void createWithUnknownReferencesReturns422WithEveryId() {
-		given(orderService.create(any())).willThrow(new UnknownReferenceException(
+		given(orderService.create(any(), any())).willThrow(new UnknownReferenceException(
 				List.of(new UnknownReference("customer", CUSTOMER_ID), new UnknownReference("product", PRODUCT_ID))));
 
 		MvcTestResult result = create(VALID_ORDER);
@@ -221,7 +242,7 @@ class OrderControllerTest {
 
 	@Test
 	void createWithWrongPaymentTotalReturns422WithBothTotals() {
-		given(orderService.create(any()))
+		given(orderService.create(any(), any()))
 			.willThrow(new PaymentTotalMismatchException(new BigDecimal("12.50"), new BigDecimal("12.49")));
 
 		MvcTestResult result = create(VALID_ORDER);
@@ -233,16 +254,16 @@ class OrderControllerTest {
 
 	@Test
 	void createWithoutAnyAddressReturns422() {
-		given(orderService.create(any())).willThrow(new DeliveryAddressRequiredException(CUSTOMER_ID));
+		given(orderService.create(any(), any())).willThrow(new DeliveryAddressRequiredException(CUSTOMER_ID));
 
 		assertProblem(create(VALID_ORDER), HttpStatus.UNPROCESSABLE_CONTENT, "delivery-address-required");
 	}
 
 	@Test
 	void getReturnsTheOrder() {
-		given(orderService.get(ORDER_ID)).willReturn(detail(OrderStatus.SHIPPED));
+		given(orderService.get(CUSTOMER, ORDER_ID)).willReturn(detail(OrderStatus.SHIPPED));
 
-		MvcTestResult result = mvc.get().uri("/api/orders/{id}", ORDER_ID).exchange();
+		MvcTestResult result = mvc.get().uri("/api/orders/{id}", ORDER_ID).with(customer()).exchange();
 
 		assertThat(result).hasStatusOk();
 		assertThat(result).bodyJson().extractingPath("$.id").isEqualTo(ORDER_ID);
@@ -251,14 +272,15 @@ class OrderControllerTest {
 
 	@Test
 	void getUnknownOrderReturns404() {
-		given(orderService.get(ORDER_ID)).willThrow(new OrderNotFoundException(ORDER_ID));
+		given(orderService.get(CUSTOMER, ORDER_ID)).willThrow(new OrderNotFoundException(ORDER_ID));
 
-		assertProblem(mvc.get().uri("/api/orders/{id}", ORDER_ID).exchange(), HttpStatus.NOT_FOUND, "order-not-found");
+		assertProblem(mvc.get().uri("/api/orders/{id}", ORDER_ID).with(customer()).exchange(), HttpStatus.NOT_FOUND,
+				"order-not-found");
 	}
 
 	@Test
 	void getWithMalformedIdReturns400() {
-		assertValidationFailed(mvc.get().uri("/api/orders/123").exchange(), "id");
+		assertValidationFailed(mvc.get().uri("/api/orders/123").with(customer()).exchange(), "id");
 	}
 
 	@Test
@@ -266,7 +288,7 @@ class OrderControllerTest {
 		Pageable pageable = PageRequest.of(1, 2);
 		OrderSummary summary = new OrderSummary(ORDER_ID, CUSTOMER_ID, OrderStatus.CANCELED, PURCHASED_AT, 2,
 				new BigDecimal("12.50"));
-		given(orderService.list(any(), any())).willReturn(new PageImpl<>(List.of(summary), pageable, 3));
+		given(orderService.list(any(), any(), any())).willReturn(new PageImpl<>(List.of(summary), pageable, 3));
 
 		MvcTestResult result = list("page=1&size=2");
 
@@ -314,7 +336,7 @@ class OrderControllerTest {
 
 	@Test
 	void changeStatusReturnsTheOrder() {
-		given(orderService.changeStatus(ORDER_ID, OrderStatus.SHIPPED)).willReturn(detail(OrderStatus.SHIPPED));
+		given(orderService.changeStatus(ADMIN, ORDER_ID, OrderStatus.SHIPPED)).willReturn(detail(OrderStatus.SHIPPED));
 
 		MvcTestResult result = changeStatus(ORDER_ID, "{\"status\": \"shipped\"}");
 
@@ -324,14 +346,14 @@ class OrderControllerTest {
 
 	@Test
 	void changeStatusOfUnknownOrderReturns404() {
-		given(orderService.changeStatus(any(), any())).willThrow(new OrderNotFoundException(ORDER_ID));
+		given(orderService.changeStatus(any(), any(), any())).willThrow(new OrderNotFoundException(ORDER_ID));
 
 		assertProblem(changeStatus(ORDER_ID, "{\"status\": \"shipped\"}"), HttpStatus.NOT_FOUND, "order-not-found");
 	}
 
 	@Test
 	void illegalTransitionReturns409WithTheStatuses() {
-		given(orderService.changeStatus(any(), any()))
+		given(orderService.changeStatus(any(), any(), any()))
 			.willThrow(new IllegalStatusTransitionException(OrderStatus.APPROVED, OrderStatus.DELIVERED));
 
 		MvcTestResult result = changeStatus(ORDER_ID, "{\"status\": \"delivered\"}");
@@ -346,7 +368,7 @@ class OrderControllerTest {
 
 	@Test
 	void concurrentModificationReturns409() {
-		given(orderService.changeStatus(any(), any()))
+		given(orderService.changeStatus(any(), any(), any()))
 			.willThrow(new ObjectOptimisticLockingFailureException("Order", ORDER_ID));
 
 		assertProblem(changeStatus(ORDER_ID, "{\"status\": \"shipped\"}"), HttpStatus.CONFLICT,
@@ -367,43 +389,170 @@ class OrderControllerTest {
 
 	@Test
 	void errorsRaisedBySpringAlsoHaveAnAbsoluteType() {
-		assertProblem(mvc.delete().uri("/api/orders").exchange(), HttpStatus.METHOD_NOT_ALLOWED, "method-not-allowed");
-		assertProblem(mvc.post().uri("/api/orders").contentType(MediaType.TEXT_PLAIN).content("x").exchange(),
-				HttpStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type");
+		assertProblem(mvc.delete().uri("/api/orders").with(customer()).exchange(), HttpStatus.METHOD_NOT_ALLOWED, "method-not-allowed");
+		assertProblem(mvc.post()
+			.uri("/api/orders")
+			.with(customer())
+			.contentType(MediaType.TEXT_PLAIN)
+			.content("x")
+			.exchange(), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type");
 	}
 
 	@Test
 	void unexpectedErrorsReturn500WithoutDetails() {
-		given(orderService.get(ORDER_ID)).willThrow(new IllegalStateException("secret internals"));
+		given(orderService.get(CUSTOMER, ORDER_ID)).willThrow(new IllegalStateException("secret internals"));
 
-		MvcTestResult result = mvc.get().uri("/api/orders/{id}", ORDER_ID).exchange();
+		MvcTestResult result = mvc.get().uri("/api/orders/{id}", ORDER_ID).with(customer()).exchange();
 
 		assertProblem(result, HttpStatus.INTERNAL_SERVER_ERROR, "internal-error");
 		assertThat(result).bodyText().doesNotContain("secret");
 	}
 
+	@Test
+	void aRequestWithoutATokenReturns401() {
+		MvcTestResult result = mvc.get().uri("/api/orders/{id}", ORDER_ID).exchange();
+
+		assertProblem(result, HttpStatus.UNAUTHORIZED, "unauthorized");
+		assertThat(result).headers().hasHeaderSatisfying("WWW-Authenticate",
+				values -> assertThat(values).singleElement().asString().startsWith("Bearer"));
+		then(orderService).shouldHaveNoInteractions();
+	}
+
+	/** The body is invalid in each case: a caller without the role does not get as far as a 400. */
+	@Test
+	void aTokenWithoutASuitableRoleReturns403() {
+		assertForbidden(create("{}", jwt()));
+		assertForbidden(create("{}", seller()));
+		assertForbidden(changeStatus("123", "{}", jwt()));
+		assertForbidden(mvc.get().uri("/api/orders/123").with(jwt()).exchange());
+		assertForbidden(mvc.get().uri("/api/orders").with(jwt()).exchange());
+	}
+
+	@Test
+	void aCustomerOrSellerTokenWithoutItsIdReturns403() {
+		assertForbidden(create(VALID_ORDER, token("CUSTOMER", Map.of("seller_id", SELLER_ID))));
+		assertForbidden(mvc.get().uri("/api/orders").with(token("CUSTOMER", Map.of("customer_id", ""))).exchange());
+		assertForbidden(
+				mvc.get().uri("/api/orders").with(token("SELLER", Map.of("customer_id", CUSTOMER_ID))).exchange());
+	}
+
+	@Test
+	void pathsOutsideTheApiAreDeniedEvenToAdmins() {
+		assertForbidden(mvc.get().uri("/other").with(admin()).exchange());
+	}
+
+	@Test
+	void theActorOfASellerCarriesTheSellerId() {
+		Actor actor = new Actor("user", Set.of(Role.SELLER), null, SELLER_ID);
+		given(orderService.get(actor, ORDER_ID)).willReturn(detail(OrderStatus.SHIPPED));
+
+		assertThat(mvc.get().uri("/api/orders/{id}", ORDER_ID).with(seller())).hasStatusOk();
+	}
+
+	@Test
+	void createForAnotherCustomerReturns403() {
+		given(orderService.create(any(), any())).willThrow(new OrderCreationNotPermittedException(CUSTOMER_ID));
+
+		assertProblem(create(VALID_ORDER), HttpStatus.FORBIDDEN, "forbidden");
+	}
+
+	@Test
+	void aStatusChangeThatIsNotPermittedReturns403WithTheStatuses() {
+		given(orderService.changeStatus(any(), any(), any()))
+			.willThrow(new StatusChangeNotPermittedException(OrderStatus.SHIPPED, OrderStatus.CANCELED));
+
+		MvcTestResult result = changeStatus(ORDER_ID, "{\"status\": \"canceled\"}", customer());
+
+		assertProblem(result, HttpStatus.FORBIDDEN, "status-change-not-permitted");
+		assertThat(result).bodyJson().extractingPath("$.currentStatus").isEqualTo("shipped");
+		assertThat(result).bodyJson().extractingPath("$.requestedStatus").isEqualTo("canceled");
+	}
+
+	/** Security exceptions from inside a controller call must not end in the handler for unexpected errors. */
+	@Test
+	void securityExceptionsFromTheControllerCallAreNotInternalErrors() {
+		given(orderService.get(CUSTOMER, ORDER_ID)).willThrow(new AccessDeniedException("secret internals"));
+		assertForbidden(mvc.get().uri("/api/orders/{id}", ORDER_ID).with(customer()).exchange());
+
+		given(orderService.list(any(), any(), any())).willThrow(new BadCredentialsException("secret internals"));
+		assertProblem(list(""), HttpStatus.UNAUTHORIZED, "unauthorized");
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void deniedRequestsAreNotLogged(CapturedOutput output) {
+		given(orderService.get(CUSTOMER, ORDER_ID)).willThrow(new AccessDeniedException("denied"));
+		given(orderService.create(any(), any())).willThrow(new OrderCreationNotPermittedException(CUSTOMER_ID));
+		given(orderService.changeStatus(any(), any(), any()))
+			.willThrow(new StatusChangeNotPermittedException(OrderStatus.SHIPPED, OrderStatus.CANCELED));
+
+		assertThat(mvc.get().uri("/api/orders/{id}", ORDER_ID)).hasStatus(HttpStatus.UNAUTHORIZED);
+		assertForbidden(create(VALID_ORDER, seller()));
+		assertForbidden(mvc.get().uri("/api/orders/{id}", ORDER_ID).with(customer()).exchange());
+		assertThat(create(VALID_ORDER)).hasStatus(HttpStatus.FORBIDDEN);
+		assertThat(changeStatus(ORDER_ID, "{\"status\": \"canceled\"}")).hasStatus(HttpStatus.FORBIDDEN);
+
+		assertThat(output).doesNotContain("WARN", "ERROR", "Exception");
+	}
+
 	private MvcTestResult create(String body) {
-		return mvc.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+		return create(body, customer());
+	}
+
+	private MvcTestResult create(String body, RequestPostProcessor token) {
+		return mvc.post()
+			.uri("/api/orders")
+			.with(token)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(body)
+			.exchange();
 	}
 
 	private MvcTestResult changeStatus(String id, String body) {
+		return changeStatus(id, body, admin());
+	}
+
+	private MvcTestResult changeStatus(String id, String body, RequestPostProcessor token) {
 		return mvc.post()
 			.uri("/api/orders/{id}/status-changes", id)
+			.with(token)
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body)
 			.exchange();
 	}
 
 	private MvcTestResult list(String query) {
-		return mvc.get().uri(URI.create("/api/orders?" + query)).exchange();
+		return mvc.get().uri(URI.create("/api/orders?" + query)).with(customer()).exchange();
 	}
 
 	private void assertListCalledWith(String query, OrderFilter filter, Pageable pageable) {
-		given(orderService.list(any(), any())).willReturn(new PageImpl<>(List.of(), pageable, 0));
+		given(orderService.list(any(), any(), any())).willReturn(new PageImpl<>(List.of(), pageable, 0));
 
 		assertThat(list(query)).hasStatusOk();
 
-		then(orderService).should().list(eq(filter), eq(pageable));
+		then(orderService).should().list(eq(CUSTOMER), eq(filter), eq(pageable));
+	}
+
+	private static RequestPostProcessor customer() {
+		return token("CUSTOMER", Map.of("customer_id", CUSTOMER_ID));
+	}
+
+	private static RequestPostProcessor seller() {
+		return token("SELLER", Map.of("seller_id", SELLER_ID));
+	}
+
+	private static RequestPostProcessor admin() {
+		return token("ADMIN", Map.of());
+	}
+
+	private static RequestPostProcessor token(String role, Map<String, Object> claims) {
+		return jwt().jwt(jwt -> jwt.subject("user").claims(all -> all.putAll(claims)))
+			.authorities(new SimpleGrantedAuthority("ROLE_" + role));
+	}
+
+	private static void assertForbidden(MvcTestResult result) {
+		assertProblem(result, HttpStatus.FORBIDDEN, "forbidden");
+		assertThat(result).bodyText().doesNotContain("secret");
 	}
 
 	private static void assertProblem(MvcTestResult result, HttpStatus status, String name) {

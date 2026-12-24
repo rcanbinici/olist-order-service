@@ -7,10 +7,13 @@ import java.util.List;
 import java.util.Locale;
 
 import io.github.rcanbinici.orders.order.application.DeliveryAddressRequiredException;
+import io.github.rcanbinici.orders.order.application.OrderCreationNotPermittedException;
 import io.github.rcanbinici.orders.order.application.OrderNotFoundException;
 import io.github.rcanbinici.orders.order.application.PaymentTotalMismatchException;
+import io.github.rcanbinici.orders.order.application.StatusChangeNotPermittedException;
 import io.github.rcanbinici.orders.order.application.UnknownReferenceException;
 import io.github.rcanbinici.orders.order.domain.IllegalStatusTransitionException;
+import io.github.rcanbinici.orders.shared.Problems;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -21,6 +24,8 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
@@ -39,18 +44,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
-	private static final String TYPE_PREFIX = "urn:olist-order-service:problem:";
-
 	private static final URI BLANK_TYPE = URI.create("about:blank");
 
 	@ExceptionHandler
 	ProblemDetail handle(OrderNotFoundException ex) {
-		return problem(HttpStatus.NOT_FOUND, "order-not-found", "Order not found", ex.getMessage());
+		return Problems.of(HttpStatus.NOT_FOUND, "order-not-found", "Order not found", ex.getMessage());
 	}
 
 	@ExceptionHandler
 	ProblemDetail handle(IllegalStatusTransitionException ex) {
-		ProblemDetail problem = problem(HttpStatus.CONFLICT, "illegal-status-transition", "Illegal status transition",
+		ProblemDetail problem = Problems.of(HttpStatus.CONFLICT, "illegal-status-transition", "Illegal status transition",
 				ex.getMessage());
 		problem.setProperty("currentStatus", ex.getCurrentStatus());
 		problem.setProperty("requestedStatus", ex.getRequestedStatus());
@@ -60,13 +63,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail handle(OptimisticLockingFailureException ex) {
-		return problem(HttpStatus.CONFLICT, "concurrent-modification", "Concurrent modification",
+		return Problems.of(HttpStatus.CONFLICT, "concurrent-modification", "Concurrent modification",
 				"Another request changed the order at the same time. Read it again before retrying.");
 	}
 
 	@ExceptionHandler
 	ProblemDetail handle(UnknownReferenceException ex) {
-		ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "unknown-reference", "Unknown reference",
+		ProblemDetail problem = Problems.of(HttpStatus.UNPROCESSABLE_CONTENT, "unknown-reference", "Unknown reference",
 				ex.getMessage());
 		problem.setProperty("unknownReferences", ex.getUnknownReferences());
 		return problem;
@@ -74,7 +77,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail handle(PaymentTotalMismatchException ex) {
-		ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "payment-total-mismatch",
+		ProblemDetail problem = Problems.of(HttpStatus.UNPROCESSABLE_CONTENT, "payment-total-mismatch",
 				"Payment total mismatch", ex.getMessage());
 		problem.setProperty("orderTotal", ex.getOrderTotal());
 		problem.setProperty("paymentsTotal", ex.getPaymentsTotal());
@@ -83,8 +86,22 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail handle(DeliveryAddressRequiredException ex) {
-		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "delivery-address-required", "Delivery address required",
+		return Problems.of(HttpStatus.UNPROCESSABLE_CONTENT, "delivery-address-required", "Delivery address required",
 				ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(OrderCreationNotPermittedException ex) {
+		return Problems.of(HttpStatus.FORBIDDEN, "forbidden", "Forbidden", ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(StatusChangeNotPermittedException ex) {
+		ProblemDetail problem = Problems.of(HttpStatus.FORBIDDEN, "status-change-not-permitted",
+				"Status change not permitted", ex.getMessage());
+		problem.setProperty("currentStatus", ex.getCurrentStatus());
+		problem.setProperty("requestedStatus", ex.getRequestedStatus());
+		return problem;
 	}
 
 	@ExceptionHandler
@@ -92,11 +109,18 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return invalidParameter(ex.getMessage());
 	}
 
+	// Without this, the handler below would answer 500. Thrown again, they reach Spring Security's filter, which
+	// answers 401 or 403. Spring MVC logs nothing when a handler throws the exception it was given.
+	@ExceptionHandler({ AccessDeniedException.class, AuthenticationException.class })
+	void leaveToSpringSecurity(RuntimeException ex) {
+		throw ex;
+	}
+
 	// The cause is logged but not sent: it can reveal internals.
 	@ExceptionHandler
 	ProblemDetail handleUnexpected(Exception ex) {
 		log.error("Unexpected error", ex);
-		return problem(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal error",
+		return Problems.of(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal error",
 				"The request could not be processed.");
 	}
 
@@ -140,7 +164,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		String detail = field.isEmpty() ? "The request body is missing or is not valid JSON"
 				: "The request body has an invalid value at '%s'".formatted(field);
 		return handleExceptionInternal(ex,
-				problem(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", detail), headers, status,
+				Problems.of(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", detail), headers, status,
 				request);
 	}
 
@@ -150,14 +174,14 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 			WebRequest request) {
 		if (body instanceof ProblemDetail problem && (problem.getType() == null || problem.getType().equals(BLANK_TYPE))
 				&& statusCode instanceof HttpStatus status) {
-			problem.setType(URI.create(TYPE_PREFIX + status.name().toLowerCase(Locale.ROOT).replace('_', '-')));
+			problem.setType(Problems.type(status.name().toLowerCase(Locale.ROOT).replace('_', '-')));
 		}
 		return super.createResponseEntity(body, headers, statusCode, request);
 	}
 
 	private ResponseEntity<Object> validationFailed(Exception ex, List<InvalidField> errors, HttpHeaders headers,
 			HttpStatusCode status, WebRequest request) {
-		ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "validation-failed", "Validation failed",
+		ProblemDetail problem = Problems.of(HttpStatus.BAD_REQUEST, "validation-failed", "Validation failed",
 				"The request has invalid fields.");
 		// Validators report in no fixed order.
 		problem.setProperty("errors",
@@ -185,14 +209,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	private static ProblemDetail invalidParameter(String detail) {
-		return problem(HttpStatus.BAD_REQUEST, "invalid-parameter", "Invalid parameter", detail);
-	}
-
-	private static ProblemDetail problem(HttpStatus status, String name, String title, String detail) {
-		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-		problem.setType(URI.create(TYPE_PREFIX + name));
-		problem.setTitle(title);
-		return problem;
+		return Problems.of(HttpStatus.BAD_REQUEST, "invalid-parameter", "Invalid parameter", detail);
 	}
 
 	record InvalidField(String field, String message) {

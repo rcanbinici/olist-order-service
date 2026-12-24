@@ -6,7 +6,7 @@ publishing every change to Kafka through a transactional outbox.
 > Work in progress — see [docs/PLAN.md](docs/PLAN.md).
 
 ## Architecture
-Database schema (ER diagram), the Order aggregate and the import flow are described in
+Database schema (ER diagram), the Order aggregate, the import flow and the security rules are described in
 [docs/architecture.md](docs/architecture.md).
 
 ## Results
@@ -50,7 +50,7 @@ Load-test results (M6) and dashboards (M8) follow later.
 Requires Java 25 and Docker.
 
 ```bash
-cp .env.example .env   # then set your own database credentials
+cp .env.example .env   # then set your own credentials
 docker compose up -d
 ./mvnw spring-boot:run
 curl http://localhost:8080/actuator/health
@@ -58,24 +58,63 @@ curl http://localhost:8080/actuator/health
 
 Run all tests (Docker must be running): `./mvnw verify`
 
+## Security
+`docker compose up -d` starts PostgreSQL and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
+from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts only access tokens of that realm. Which
+orders a user may see and change depends on their role; the rules are in
+[docs/architecture.md](docs/architecture.md#security).
+
+The realm has four demo users. **Their passwords are for local development only:**
+
+| User | Password (dev only) | Role | Acts as |
+|---|---|---|---|
+| `customer1` | `customer1-dev-only` | CUSTOMER | customer `8d50f5eadf50201ccdcedfb9e2ac8455`, the one with the most orders (17) |
+| `customer2` | `customer2-dev-only` | CUSTOMER | customer `ff22e30958c13ffe219db7d711e8f564` |
+| `seller1` | `seller1-dev-only` | SELLER | seller `6560211a19b47992c3666cc44a7e94c0` |
+| `admin1` | `admin1-dev-only` | ADMIN | |
+
+**With curl:** the client `olist-dev-cli`, also for development only, exchanges a name and password for a token. A
+token is valid for five minutes, so the examples below get a new one each time through this Bash function:
+
+```bash
+token() {
+  curl -s http://localhost:8180/realms/olist/protocol/openid-connect/token \
+    -d grant_type=password -d client_id=olist-dev-cli \
+    -d "username=$1" -d "password=$1-dev-only" |
+    sed -E 's/.*"access_token":"([^"]+)".*/\1/'
+}
+
+curl -H "Authorization: Bearer $(token customer2)" http://localhost:8080/api/orders
+```
+
+**With Swagger UI:** open <http://localhost:8080/swagger-ui.html>, click **Authorize**, leave `client_id` as it is and
+`client_secret` empty, click **Authorize** again and log in as a demo user. Keycloak keeps you logged in, so use a
+private window to switch users.
+
+Keycloak imports the realm only when it does not exist yet. After changing the realm file, recreate the container with
+`docker compose up -d --force-recreate keycloak`. Its admin console is at <http://localhost:8180/admin>, with the
+credentials from `.env`.
+
 ## API
 Swagger UI runs at <http://localhost:8080/swagger-ui.html>; the OpenAPI document is at `/v3/api-docs`.
 
 | Method and path | Purpose | Success | Errors |
 |---|---|---|---|
-| `POST /api/orders` | Create an order with its lines and payments | 201 | 400, 422 |
-| `GET /api/orders/{id}` | Get one order | 200 | 400, 404 |
-| `GET /api/orders` | List orders by status, customer and purchase time | 200 | 400 |
-| `POST /api/orders/{id}/status-changes` | Move an order to its [next status](docs/architecture.md#order-lifecycle) | 200 | 400, 404, 409 |
+| `POST /api/orders` | Create an order with its lines and payments | 201 | 400, 401, 403, 422 |
+| `GET /api/orders/{id}` | Get one order | 200 | 400, 401, 403, 404 |
+| `GET /api/orders` | List orders by status, customer and purchase time | 200 | 400, 401, 403 |
+| `POST /api/orders/{id}/status-changes` | Move an order to its [next status](docs/architecture.md#order-lifecycle) | 200 | 400, 401, 403, 404, 409 |
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`).
-The examples use ids from the Olist dataset, so import it first (see [Data](#data)).
+The examples use ids from the Olist dataset, so import it first (see [Data](#data)), and the `token` function from
+[Security](#security).
 
 Create an order. The payments must add up to price plus freight of all lines; without a `deliveryAddress`, the
 customer's address is copied:
 
 ```bash
 curl -i http://localhost:8080/api/orders \
+  -H "Authorization: Bearer $(token customer2)" \
   -H 'Content-Type: application/json' \
   -d '{
     "customerId": "ff22e30958c13ffe219db7d711e8f564",
@@ -89,23 +128,26 @@ curl -i http://localhost:8080/api/orders \
   }'
 ```
 
-Get an order:
+Get an order. An order the caller may not see is answered with 404, as if it did not exist:
 
 ```bash
-curl http://localhost:8080/api/orders/54282e97f61c23b78330c15b154c867d
+curl http://localhost:8080/api/orders/54282e97f61c23b78330c15b154c867d \
+  -H "Authorization: Bearer $(token customer2)"
 ```
 
-List the orders that were purchased in August 2018 and are still marked shipped, oldest first. All filters are
-optional; `purchasedFrom` is inclusive and `purchasedTo` exclusive. A page has 20 orders by default and at most 100:
+List the orders that were purchased in August 2018 and are still marked shipped, oldest first. The list contains
+only orders the caller may see, which for an admin is all of them. All filters are optional; `purchasedFrom` is inclusive and `purchasedTo` exclusive. A page has 20 orders by default and at most 100:
 
 ```bash
-curl 'http://localhost:8080/api/orders?status=shipped&purchasedFrom=2018-08-01T00:00:00Z&purchasedTo=2018-09-01T00:00:00Z&sort=purchasedAt,asc&page=0&size=10'
+curl -H "Authorization: Bearer $(token admin1)" \
+  'http://localhost:8080/api/orders?status=shipped&purchasedFrom=2018-08-01T00:00:00Z&purchasedTo=2018-09-01T00:00:00Z&sort=purchasedAt,asc&page=0&size=10'
 ```
 
-Change the status of the order created above; its id is in the `Location` header of that response:
+Approve the order created above, which only an admin may do; its id is in the `Location` header of that response:
 
 ```bash
 curl http://localhost:8080/api/orders/<id>/status-changes \
+  -H "Authorization: Bearer $(token admin1)" \
   -H 'Content-Type: application/json' \
   -d '{"status": "approved"}'
 ```
@@ -115,6 +157,7 @@ curl http://localhost:8080/api/orders/<id>/status-changes \
 - [ADR-0002: Domain model](docs/adr/0002-domain-model.md)
 - [ADR-0003: Import design](docs/adr/0003-import-design.md)
 - [ADR-0004: API design](docs/adr/0004-api-design.md)
+- [ADR-0005: Security](docs/adr/0005-security.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),

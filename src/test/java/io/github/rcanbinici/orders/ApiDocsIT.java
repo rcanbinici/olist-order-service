@@ -3,6 +3,7 @@ package io.github.rcanbinici.orders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Map;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,13 +45,50 @@ class ApiDocsIT {
 
 	@Test
 	void documentsEveryResponse() {
-		assertResponses("['/api/orders'].post", "201", "400", "422");
-		assertResponses("['/api/orders'].get", "200", "400");
-		assertResponses("['/api/orders/{id}'].get", "200", "400", "404");
-		assertResponses("['/api/orders/{id}/status-changes'].post", "200", "400", "404", "409");
+		assertResponses("['/api/orders'].post", "201", "400", "401", "403", "422");
+		assertResponses("['/api/orders'].get", "200", "400", "401", "403");
+		assertResponses("['/api/orders/{id}'].get", "200", "400", "401", "403", "404");
+		assertResponses("['/api/orders/{id}/status-changes'].post", "200", "400", "401", "403", "404", "409");
 		assertThat(docs).bodyJson()
 			.extractingPath("$.paths['/api/orders'].post.responses['422'].content['application/problem+json'].schema.$ref")
 			.isEqualTo("#/components/schemas/ProblemDetail");
+	}
+
+	@Test
+	void everyOperationNeedsATokenFromKeycloak() {
+		assertThat(docs).bodyJson().extractingPath("$.components.securitySchemes.keycloak").asInstanceOf(
+				InstanceOfAssertFactories.MAP).containsEntry("type", "oauth2");
+		assertThat(docs).bodyJson()
+			.extractingPath("$.components.securitySchemes.keycloak.flows.authorizationCode.authorizationUrl")
+			.isEqualTo("http://localhost:8180/realms/olist/protocol/openid-connect/auth");
+		assertThat(docs).bodyJson()
+			.extractingPath("$.components.securitySchemes.keycloak.flows.authorizationCode.tokenUrl")
+			.isEqualTo("http://localhost:8180/realms/olist/protocol/openid-connect/token");
+		for (String operation : List.of("['/api/orders'].post", "['/api/orders'].get", "['/api/orders/{id}'].get",
+				"['/api/orders/{id}/status-changes'].post")) {
+			assertThat(docs).bodyJson()
+				.extractingPath("$.paths" + operation + ".security")
+				.isEqualTo(List.of(Map.of("keycloak", List.of())));
+		}
+	}
+
+	/** The token is a parameter of the controller methods, but not of the API. */
+	@Test
+	void theCallerIsNotAParameter() {
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].get.parameters[*].name")
+			.isEqualTo(List.of("status", "customerId", "purchasedFrom", "purchasedTo", "page", "size", "sort"));
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders/{id}'].get.parameters[*].name")
+			.isEqualTo(List.of("id"));
+	}
+
+	@Test
+	void swaggerUiLogsInWithPkce() {
+		assertThat(mvc.get().uri("/swagger-ui/swagger-initializer.js")).hasStatusOk()
+			.bodyText()
+			.contains("\"clientId\":\"olist-order-service-swagger\"")
+			.contains("\"usePkceWithAuthorizationCodeGrant\":true");
 	}
 
 	@Test

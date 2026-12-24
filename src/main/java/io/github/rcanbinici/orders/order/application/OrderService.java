@@ -54,7 +54,10 @@ public class OrderService {
 	}
 
 	@Transactional
-	public OrderDetail create(CreateOrderCommand command) {
+	public OrderDetail create(Actor actor, CreateOrderCommand command) {
+		if (!OrderAccess.canCreateFor(actor, command.customerId())) {
+			throw new OrderCreationNotPermittedException(command.customerId());
+		}
 		Set<String> productIds = distinct(command.lines(), CreateOrderCommand.Line::productId);
 		Set<String> sellerIds = distinct(command.lines(), CreateOrderCommand.Line::sellerId);
 		Customer customer = customers.findById(command.customerId()).orElse(null);
@@ -85,24 +88,33 @@ public class OrderService {
 	}
 
 	@Transactional(readOnly = true)
-	public OrderDetail get(String orderId) {
-		return OrderDetail.from(find(orderId));
+	public OrderDetail get(Actor actor, String orderId) {
+		return OrderDetail.from(findVisible(actor, orderId));
 	}
 
 	@Transactional(readOnly = true)
-	public Page<OrderSummary> list(OrderFilter filter, Pageable pageable) {
-		return orders.findAll(OrderSpecifications.matching(filter), pageable).map(OrderSummary::from);
+	public Page<OrderSummary> list(Actor actor, OrderFilter filter, Pageable pageable) {
+		return orders.findAll(OrderSpecifications.matching(filter).and(OrderAccess.visibleTo(actor)), pageable)
+			.map(OrderSummary::from);
 	}
 
+	/** A change nobody could make now is illegal; one that only this caller cannot make is not permitted. */
 	@Transactional
-	public OrderDetail changeStatus(String orderId, OrderStatus newStatus) {
-		Order order = find(orderId);
+	public OrderDetail changeStatus(Actor actor, String orderId, OrderStatus newStatus) {
+		Order order = findVisible(actor, orderId);
+		order.requireChangeAllowed(newStatus);
+		if (!OrderAccess.canChangeStatus(actor, order, newStatus)) {
+			throw new StatusChangeNotPermittedException(order.getStatus(), newStatus);
+		}
 		order.changeStatus(newStatus, clock.instant());
 		return OrderDetail.from(order);
 	}
 
-	private Order find(String orderId) {
-		return orders.findById(orderId).orElseThrow(() -> new OrderNotFoundException(orderId));
+	/** An order the actor may not see is reported exactly like one that does not exist. */
+	private Order findVisible(Actor actor, String orderId) {
+		return orders.findById(orderId)
+			.filter(order -> OrderAccess.canSee(actor, order))
+			.orElseThrow(() -> new OrderNotFoundException(orderId));
 	}
 
 	private static void requirePaymentsToMatchLines(CreateOrderCommand command) {

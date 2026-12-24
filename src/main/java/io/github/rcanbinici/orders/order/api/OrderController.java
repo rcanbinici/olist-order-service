@@ -19,6 +19,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.InitBinder;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/orders")
 @Tag(name = "Orders")
+@SecuredApi
 class OrderController {
 
 	private static final String SORT_PROPERTY = "purchasedAt";
@@ -52,8 +54,9 @@ class OrderController {
 	@ApiResponse(responseCode = "201", description = "Order created")
 	@BadRequestResponse
 	@UnprocessableResponse
-	ResponseEntity<OrderDetail> create(@Valid @RequestBody CreateOrderRequest request) {
-		OrderDetail order = orderService.create(request.toCommand());
+	ResponseEntity<OrderDetail> create(JwtAuthenticationToken caller,
+			@Valid @RequestBody CreateOrderRequest request) {
+		OrderDetail order = orderService.create(Actors.from(caller), request.toCommand());
 		return ResponseEntity.created(URI.create("/api/orders/" + order.id())).body(order);
 	}
 
@@ -62,16 +65,18 @@ class OrderController {
 	@ApiResponse(responseCode = "200", description = "The order")
 	@BadRequestResponse
 	@NotFoundResponse
-	OrderDetail get(@PathVariable @Pattern(regexp = OlistId.PATTERN, message = OlistId.MESSAGE) String id) {
-		return orderService.get(id);
+	OrderDetail get(JwtAuthenticationToken caller,
+			@PathVariable @Pattern(regexp = OlistId.PATTERN, message = OlistId.MESSAGE) String id) {
+		return orderService.get(Actors.from(caller), id);
 	}
 
 	@GetMapping
 	@Operation(summary = "List orders",
-			description = "Filters are combined with AND. Orders can be sorted only by purchasedAt, newest first by default.")
+			description = "Lists only orders the caller may see. Filters are combined with AND. "
+					+ "Orders can be sorted only by purchasedAt, newest first by default.")
 	@ApiResponse(responseCode = "200", description = "One page of orders")
 	@BadRequestResponse
-	Page<OrderSummary> list(@RequestParam(required = false) OrderStatus status,
+	Page<OrderSummary> list(JwtAuthenticationToken caller, @RequestParam(required = false) OrderStatus status,
 			@RequestParam(required = false) @Pattern(regexp = OlistId.PATTERN,
 					message = OlistId.MESSAGE) String customerId,
 			@RequestParam(required = false) @StorableInstant Instant purchasedFrom,
@@ -80,8 +85,8 @@ class OrderController {
 		if (purchasedFrom != null && purchasedTo != null && purchasedFrom.isAfter(purchasedTo)) {
 			throw new InvalidParameterException("purchasedFrom must not be after purchasedTo");
 		}
-		return orderService.list(new OrderFilter(status, customerId, purchasedFrom, purchasedTo),
-				withStableSort(pageable));
+		return orderService.list(Actors.from(caller),
+				new OrderFilter(status, customerId, purchasedFrom, purchasedTo), withStableSort(pageable));
 	}
 
 	@PostMapping("/{id}/status-changes")
@@ -90,10 +95,10 @@ class OrderController {
 	@BadRequestResponse
 	@NotFoundResponse
 	@ConflictResponse
-	OrderDetail changeStatus(
+	OrderDetail changeStatus(JwtAuthenticationToken caller,
 			@PathVariable @Pattern(regexp = OlistId.PATTERN, message = OlistId.MESSAGE) String id,
 			@Valid @RequestBody StatusChangeRequest request) {
-		return orderService.changeStatus(id, request.status());
+		return orderService.changeStatus(Actors.from(caller), id, request.status());
 	}
 
 	/** Adds the id as a second sort key, so orders with the same purchase time keep their place between pages. */

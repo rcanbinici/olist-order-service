@@ -1,0 +1,195 @@
+{
+  "realm": "olist",
+  "displayName": "Olist order service (local development only)",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "CUSTOMER",
+        "description": "Buys on the marketplace. The customer_id attribute of the user says which customer it is."
+      },
+      {
+        "name": "SELLER",
+        "description": "Sells on the marketplace. The seller_id attribute of the user says which seller it is."
+      },
+      {
+        "name": "ADMIN",
+        "description": "Sees and changes every order."
+      }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"customer_id\",\"displayName\":\"Olist customer id\",\"validations\":{\"pattern\":{\"pattern\":\"^[0-9a-f]{32}$\",\"error-message\":\"must be 32 lowercase hexadecimal characters\"}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"seller_id\",\"displayName\":\"Olist seller id\",\"validations\":{\"pattern\":{\"pattern\":\"^[0-9a-f]{32}$\",\"error-message\":\"must be 32 lowercase hexadecimal characters\"}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "olist-order-service-swagger",
+      "name": "Swagger UI of the order service",
+      "description": "Authorization code flow with PKCE, for the Authorize button of the local Swagger UI.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": ["http://localhost:8080/swagger-ui/oauth2-redirect.html"],
+      "webOrigins": ["http://localhost:8080"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "order-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "olist-order-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "customer-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "customer_id",
+            "claim.name": "customer_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "seller-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "seller_id",
+            "claim.name": "seller_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "olist-dev-cli",
+      "name": "DEV ONLY: curl and tests",
+      "description": "DEV ONLY. Exchanges a username and password for a token (direct access grant), for curl and the integration tests. The demo users of this realm and their passwords are dev only too. Never create this client or these users in a shared environment.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [],
+      "webOrigins": [],
+      "protocolMappers": [
+        {
+          "name": "order-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "olist-order-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "customer-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "customer_id",
+            "claim.name": "customer_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "seller-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "seller_id",
+            "claim.name": "seller_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "customer1",
+      "enabled": true,
+      "email": "customer1@example.com",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Customer One",
+      "attributes": {
+        "customer_id": ["8d50f5eadf50201ccdcedfb9e2ac8455"]
+      },
+      "credentials": [{ "type": "password", "value": "customer1-dev-only", "temporary": false }],
+      "realmRoles": ["CUSTOMER"]
+    },
+    {
+      "username": "customer2",
+      "enabled": true,
+      "email": "customer2@example.com",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Customer Two",
+      "attributes": {
+        "customer_id": ["ff22e30958c13ffe219db7d711e8f564"]
+      },
+      "credentials": [{ "type": "password", "value": "customer2-dev-only", "temporary": false }],
+      "realmRoles": ["CUSTOMER"]
+    },
+    {
+      "username": "seller1",
+      "enabled": true,
+      "email": "seller1@example.com",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Seller One",
+      "attributes": {
+        "seller_id": ["6560211a19b47992c3666cc44a7e94c0"]
+      },
+      "credentials": [{ "type": "password", "value": "seller1-dev-only", "temporary": false }],
+      "realmRoles": ["SELLER"]
+    },
+    {
+      "username": "admin1",
+      "enabled": true,
+      "email": "admin1@example.com",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Admin One",
+      "credentials": [{ "type": "password", "value": "admin1-dev-only", "temporary": false }],
+      "realmRoles": ["ADMIN"]
+    }
+  ]
+}
