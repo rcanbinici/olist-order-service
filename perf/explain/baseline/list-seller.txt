@@ -1,0 +1,62 @@
+-- page
+EXPLAIN (ANALYZE, BUFFERS)
+select o1_0.id,o1_0.approved_at,o1_0.customer_id,o1_0.delivered_to_carrier_at,o1_0.delivered_to_customer_at,o1_0.delivery_zip_code_prefix,o1_0.delivery_city,o1_0.delivery_state,o1_0.estimated_delivery_at,o1_0.purchased_at,o1_0.source_customer_id,o1_0.status,o1_0.version
+from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.seller_id='6560211a19b47992c3666cc44a7e94c0')
+order by o1_0.purchased_at desc,o1_0.id desc offset 0 rows fetch first 20 rows only;
+                                                                          QUERY PLAN                                                                           
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=6382.58..6382.63 rows=20 width=176) (actual time=32.796..32.803 rows=20 loops=1)
+   Buffers: shared hit=3921
+   ->  Sort  (cost=6382.58..6387.45 rows=1949 width=176) (actual time=32.795..32.799 rows=20 loops=1)
+         Sort Key: o1_0.purchased_at DESC, o1_0.id DESC
+         Sort Method: top-N heapsort  Memory: 33kB
+         Buffers: shared hit=3921
+         ->  Hash Semi Join  (cost=2382.99..6330.72 rows=1949 width=176) (actual time=3.179..31.954 rows=1854 loops=1)
+               Hash Cond: ((o1_0.id)::text = (ol1_0.order_id)::text)
+               Buffers: shared hit=3915
+               ->  Seq Scan on orders o1_0  (cost=0.00..3611.41 rows=99441 width=176) (actual time=0.005..8.670 rows=99443 loops=1)
+                     Buffers: shared hit=2617
+               ->  Hash  (cost=2358.63..2358.63 rows=1949 width=33) (actual time=3.137..3.138 rows=2033 loops=1)
+                     Buckets: 2048  Batches: 1  Memory Usage: 146kB
+                     Buffers: shared hit=1298
+                     ->  Bitmap Heap Scan on order_line ol1_0  (cost=27.52..2358.63 rows=1949 width=33) (actual time=0.654..2.590 rows=2033 loops=1)
+                           Recheck Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                           Heap Blocks: exact=1294
+                           Buffers: shared hit=1298
+                           ->  Bitmap Index Scan on ix_order_line_seller_id  (cost=0.00..27.04 rows=1949 width=0) (actual time=0.485..0.485 rows=2033 loops=1)
+                                 Index Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                                 Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=382
+ Planning Time: 2.654 ms
+ Execution Time: 32.861 ms
+(25 rows)
+
+-- count
+EXPLAIN (ANALYZE, BUFFERS)
+select count(o1_0.id) from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.seller_id='6560211a19b47992c3666cc44a7e94c0');
+                                                                       QUERY PLAN                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=6335.59..6335.60 rows=1 width=8) (actual time=30.612..30.618 rows=1 loops=1)
+   Buffers: shared hit=3915
+   ->  Hash Semi Join  (cost=2382.99..6330.72 rows=1949 width=33) (actual time=2.190..30.372 rows=1854 loops=1)
+         Hash Cond: ((o1_0.id)::text = (ol1_0.order_id)::text)
+         Buffers: shared hit=3915
+         ->  Seq Scan on orders o1_0  (cost=0.00..3611.41 rows=99441 width=33) (actual time=0.005..9.420 rows=99443 loops=1)
+               Buffers: shared hit=2617
+         ->  Hash  (cost=2358.63..2358.63 rows=1949 width=33) (actual time=2.167..2.169 rows=2033 loops=1)
+               Buckets: 2048  Batches: 1  Memory Usage: 146kB
+               Buffers: shared hit=1298
+               ->  Bitmap Heap Scan on order_line ol1_0  (cost=27.52..2358.63 rows=1949 width=33) (actual time=0.517..1.749 rows=2033 loops=1)
+                     Recheck Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                     Heap Blocks: exact=1294
+                     Buffers: shared hit=1298
+                     ->  Bitmap Index Scan on ix_order_line_seller_id  (cost=0.00..27.04 rows=1949 width=0) (actual time=0.293..0.293 rows=2033 loops=1)
+                           Index Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                           Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=23
+ Planning Time: 0.461 ms
+ Execution Time: 30.687 ms
+(21 rows)
+

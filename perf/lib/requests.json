@@ -1,0 +1,11 @@
+{
+	"list-all": { "user": "admin1", "path": "/api/orders?page=0&size=20" },
+	"list-status": { "user": "admin1", "path": "/api/orders?status=shipped&size=20" },
+	"list-dates": {
+		"user": "admin1",
+		"path": "/api/orders?purchasedFrom=2018-01-01T00:00:00Z&purchasedTo=2018-02-01T00:00:00Z"
+	},
+	"list-customer": { "user": "customer1", "path": "/api/orders" },
+	"list-seller": { "user": "seller1", "path": "/api/orders" },
+	"list-deep": { "user": "admin1", "path": "/api/orders?page=4000&size=20" }
+}

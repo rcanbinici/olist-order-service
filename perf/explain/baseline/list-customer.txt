@@ -1,0 +1,24 @@
+-- page
+EXPLAIN (ANALYZE, BUFFERS)
+select o1_0.id,o1_0.approved_at,o1_0.customer_id,o1_0.delivered_to_carrier_at,o1_0.delivered_to_customer_at,o1_0.delivery_zip_code_prefix,o1_0.delivery_city,o1_0.delivery_state,o1_0.estimated_delivery_at,o1_0.purchased_at,o1_0.source_customer_id,o1_0.status,o1_0.version
+from orders o1_0 where o1_0.customer_id='8d50f5eadf50201ccdcedfb9e2ac8455'
+order by o1_0.purchased_at desc,o1_0.id desc offset 0 rows fetch first 20 rows only;
+                                                                          QUERY PLAN                                                                           
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=8.45..8.49 rows=2 width=176) (actual time=0.183..0.251 rows=17 loops=1)
+   Buffers: shared hit=29
+   ->  Incremental Sort  (cost=8.45..8.49 rows=2 width=176) (actual time=0.182..0.185 rows=17 loops=1)
+         Sort Key: purchased_at DESC, id DESC
+         Presorted Key: purchased_at
+         Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 29kB  Peak Memory: 29kB
+         Buffers: shared hit=29
+         ->  Index Scan using ix_orders_customer_id_purchased_at on orders o1_0  (cost=0.42..8.44 rows=1 width=176) (actual time=0.026..0.118 rows=17 loops=1)
+               Index Cond: ((customer_id)::text = '8d50f5eadf50201ccdcedfb9e2ac8455'::text)
+               Buffers: shared hit=20
+ Planning:
+   Buffers: shared hit=184
+ Planning Time: 0.768 ms
+ Execution Time: 0.292 ms
+(14 rows)
+
+-- no count query: the first page is not full
