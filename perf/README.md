@@ -60,6 +60,9 @@ the laptop in.
    k6 run -e GROUP=detail -e STEPS=600,800,900,1000,1100,1200,1400 perf/ramp.js
    ```
 
+   These steps are for the baseline. The optimised application needs higher ones: `160,200,220,240,260,280,320` for
+   the list and `2000,2500,3000,3500,4000,4500,5000` for the detail.
+
 3. Run all scenarios three times, about one hour, and print the table. The order is round-robin (every scenario once,
    then all again), so that a laptop that gets hotter slows all scenarios and not only the last ones:
 
@@ -72,6 +75,13 @@ the laptop in.
    can be set as environment variables. A run must finish within four minutes, because the access token lives for
    five.
 
+   To measure the order detail without the cache, start the application with
+   `-Dspring-boot.run.arguments="--spring.cache.type=none"` in addition, and then run:
+
+   ```bash
+   bash perf/run.sh after-no-cache detail-admin detail-customer
+   ```
+
 4. Check that the responses are the same as before; `diff` prints nothing if they are. Orders that were created or
    changed in between show up as a difference:
 
@@ -80,8 +90,16 @@ the laptop in.
    diff -r perf/results/snapshots/baseline perf/results/snapshots/after
    ```
 
-5. Save the query plans. If the application generates different SQL, update `explain/queries/` first:
+5. Save the query plans. The first argument is a set of queries in `explain/queries/`, the second the output folder in
+   `explain/`; without it, the output has the name of the query set:
 
    ```bash
-   bash perf/explain/explain.sh after
+   bash perf/explain/explain.sh after after-rerun
    ```
+
+   The script refuses to write into a folder that already contains plans, so the saved plans of `baseline` and `after`
+   stay as they are. Running the baseline queries on today's database also needs a new output name, for example
+   `explain.sh baseline baseline-rerun`: the indexes of migration V5 change their plans.
+
+   The queries are the SQL that Hibernate generated at that time. If it has changed, put the new SQL into a new folder
+   in `explain/queries/`. The application logs it with `--logging.level.org.hibernate.SQL=debug`.

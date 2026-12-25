@@ -6,7 +6,7 @@ publishing every change to Kafka through a transactional outbox.
 > Work in progress — see [docs/PLAN.md](docs/PLAN.md).
 
 ## Architecture
-Database schema (ER diagram), the Order aggregate, the import flow and the security rules are described in
+Database schema (ER diagram), the Order aggregate, the import flow, the cache and the security rules are described in
 [docs/architecture.md](docs/architecture.md).
 
 ## Results
@@ -44,7 +44,28 @@ because it only checks keys. The data-quality issues found in the source are imp
 delivered without a delivery date.
 
 Measured on a Windows laptop (16 GB RAM) with PostgreSQL 17 in Docker Desktop, Java 25 and a chunk size of 1,000.
-Load-test results (M6) and dashboards (M8) follow later.
+Dashboards (M8) follow later.
+
+### Read performance (M6)
+
+Load tests with k6 on the imported data, before and after removing N+1 queries, adding two indexes and caching order
+details in Redis. Both at the same fixed request rate, median of three runs:
+
+| Request | Rate/s | p95 before | p95 after | SQL statements |
+|---|---:|---:|---:|---|
+| Order detail, from the cache | 400 | 9.0 ms | 3.0 ms | 5 or more → 0 |
+| Order detail, cache off | 400 | 9.0 ms | 6.3 ms | 5 or more → 2 |
+| List, newest orders | 20 | 96 ms | 26 ms | 22 → 3 |
+| List by status | 20 | 64 ms | 13 ms | 22 → 3 |
+| List by purchase date | 20 | 76 ms | 15 ms | 22 → 3 |
+| List of a customer (17 orders) | 20 | 32 ms | 10 ms | 18 → 2 |
+| List of a large seller | 20 | 68 ms | 45 ms | 22 → 3 |
+| List, page 4,000 | 10 | 187 ms | 39 ms | 22 → 3 |
+
+The highest rate with p95 below 200 ms rose from 40/s to at least 220/s for the list. For order details it was 800/s
+before; now it is 600–1,100/s, median 800/s, without the cache and at least 3,500/s with it. The load generator ran on
+the same laptop. Method, query plans and limits are in [docs/performance.md](docs/performance.md); the scripts are in
+[perf/](perf/README.md).
 
 ## Quickstart
 Requires Java 25 and Docker.
@@ -59,7 +80,7 @@ curl http://localhost:8080/actuator/health
 Run all tests (Docker must be running): `./mvnw verify`
 
 ## Security
-`docker compose up -d` starts PostgreSQL and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
+`docker compose up -d` starts PostgreSQL, Redis and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
 from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts only access tokens of that realm. Which
 orders a user may see and change depends on their role; the rules are in
 [docs/architecture.md](docs/architecture.md#security).
@@ -158,6 +179,7 @@ curl http://localhost:8080/api/orders/<id>/status-changes \
 - [ADR-0003: Import design](docs/adr/0003-import-design.md)
 - [ADR-0004: API design](docs/adr/0004-api-design.md)
 - [ADR-0005: Security](docs/adr/0005-security.md)
+- [ADR-0006: Read performance](docs/adr/0006-read-performance.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),

@@ -40,10 +40,10 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: an unauthenticated call is 401, a wrong role is 403, both tested.
 
 ## M6 — Performance
-- [ ] k6 baseline: p95 latency and throughput for the read endpoints
-- [ ] Fix N+1 queries (entity graphs or fetch joins), add indexes from EXPLAIN plans
-- [ ] Redis cache for product and seller reads, with eviction on change
-- [ ] k6 again; before/after table in the README
+- [x] k6 baseline: p95 latency and throughput for the read endpoints
+- [x] Fix N+1 queries (entity graphs or fetch joins), add indexes from EXPLAIN plans
+- [x] Redis cache for order details, with eviction after commit
+- [x] k6 again; before/after table in the README
 - Done when: the README shows measured before/after numbers.
 
 ## M7 — Events
