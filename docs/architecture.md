@@ -131,6 +131,32 @@ stateDiagram-v2
 `approved_at`, `delivered_to_carrier_at` or `delivered_to_customer_at`. Imported orders keep the status and
 timestamps of the source, even where they do not fit this lifecycle.
 
+## Order detail cache
+
+`GET /api/orders/{id}` reads through a cache in Redis. The cache holds the response record as JSON under the order id
+for up to ten minutes and is shared by all callers, so the check whether this caller may see the order comes after the
+cache read, on every request. Lists are not cached.
+
+```mermaid
+flowchart LR
+    request["GET /api/orders/{id}"] --> service["OrderService.get"]
+    service --> reader["OrderDetailReader"]
+    reader --> hit{"In Redis?"}
+    hit -- yes --> check{"May the caller<br/>see it?"}
+    hit -- "no, or Redis is down" --> db[("PostgreSQL")]
+    db --> put["Put into Redis"]
+    put --> check
+    check -- yes --> ok["200 with the order"]
+    check -- no --> notFound["404"]
+    change["POST status change"] --> commit["Commit in PostgreSQL"]
+    commit --> evict["Evict from Redis"]
+```
+
+A status change reads the order from the database, never from the cache, and evicts the cached order after its commit.
+The cache is optional: if Redis fails, requests use the database, and the health endpoint stays up.
+`spring.cache.type=none` switches it off. In rare cases a cached order can be out of date for up to ten minutes; see
+[performance.md](performance.md#when-the-cache-can-be-out-of-date).
+
 ## Security
 
 Keycloak authenticates the users and issues JWT access tokens. The service is an OAuth2 resource server: it keeps no
@@ -156,7 +182,7 @@ sequenceDiagram
     Note over API: Invalid token: 401
     API->>API: Check the role for this endpoint
     Note over API: Unsuitable role or missing id claim: 403
-    API->>DB: Load the order
+    API->>DB: Load the order (or take it from the cache)
     DB-->>API: Order
     API->>API: Check that the caller may see it
     Note over API: Not visible: 404

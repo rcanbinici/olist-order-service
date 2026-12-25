@@ -1,0 +1,70 @@
+-- page
+EXPLAIN (ANALYZE, BUFFERS)
+select o1_0.id,o1_0.approved_at,o1_0.customer_id,o1_0.delivered_to_carrier_at,o1_0.delivered_to_customer_at,o1_0.delivery_zip_code_prefix,o1_0.delivery_city,o1_0.delivery_state,o1_0.estimated_delivery_at,o1_0.purchased_at,o1_0.source_customer_id,o1_0.status,o1_0.version
+from orders o1_0 where o1_0.id in ((
+	select o2_0.id from orders o2_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o2_0.id and ol1_0.seller_id='6560211a19b47992c3666cc44a7e94c0')
+	order by o2_0.purchased_at desc,1 desc offset 0 rows fetch first 20 rows only))
+order by o1_0.purchased_at desc,o1_0.id desc;
+                                                                                        QUERY PLAN                                                                                        
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=766.57..766.62 rows=20 width=176) (actual time=7.372..7.374 rows=20 loops=1)
+   Sort Key: o1_0.purchased_at DESC, o1_0.id DESC
+   Sort Method: quicksort  Memory: 29kB
+   Buffers: shared hit=2632
+   ->  Nested Loop  (cost=597.66..766.14 rows=20 width=176) (actual time=6.908..7.277 rows=20 loops=1)
+         Buffers: shared hit=2626
+         ->  HashAggregate  (cost=597.24..597.44 rows=20 width=33) (actual time=6.876..6.882 rows=20 loops=1)
+               Group Key: ("ANY_subquery".id)::text
+               Batches: 1  Memory Usage: 24kB
+               Buffers: shared hit=2546
+               ->  Subquery Scan on "ANY_subquery"  (cost=0.83..597.19 rows=20 width=33) (actual time=0.277..6.836 rows=20 loops=1)
+                     Buffers: shared hit=2546
+                     ->  Limit  (cost=0.83..596.99 rows=20 width=41) (actual time=0.276..6.829 rows=20 loops=1)
+                           Buffers: shared hit=2546
+                           ->  Nested Loop Semi Join  (cost=0.83..60778.76 rows=2039 width=41) (actual time=0.275..6.823 rows=20 loops=1)
+                                 Buffers: shared hit=2546
+                                 ->  Index Only Scan using ix_orders_purchased_at_id on orders o2_0  (cost=0.42..4800.06 rows=99443 width=41) (actual time=0.019..0.290 rows=643 loops=1)
+                                       Heap Fetches: 0
+                                       Buffers: shared hit=9
+                                 ->  Index Scan using pk_order_line on order_line ol1_0  (cost=0.42..0.56 rows=1 width=33) (actual time=0.010..0.010 rows=0 loops=643)
+                                       Index Cond: ((order_id)::text = (o2_0.id)::text)
+                                       Filter: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                                       Rows Removed by Filter: 1
+                                       Buffers: shared hit=2537
+         ->  Index Scan using pk_orders on orders o1_0  (cost=0.42..8.44 rows=1 width=176) (actual time=0.019..0.019 rows=1 loops=20)
+               Index Cond: ((id)::text = ("ANY_subquery".id)::text)
+               Buffers: shared hit=80
+ Planning:
+   Buffers: shared hit=428
+ Planning Time: 1.856 ms
+ Execution Time: 7.507 ms
+(31 rows)
+
+-- count
+EXPLAIN (ANALYZE, BUFFERS)
+select count(o1_0.id) from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.seller_id='6560211a19b47992c3666cc44a7e94c0');
+                                                                       QUERY PLAN                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=6386.09..6386.10 rows=1 width=8) (actual time=29.933..29.936 rows=1 loops=1)
+   Buffers: shared hit=3915
+   ->  Hash Semi Join  (cost=2411.93..6380.99 rows=2039 width=33) (actual time=2.685..29.742 rows=1854 loops=1)
+         Hash Cond: ((o1_0.id)::text = (ol1_0.order_id)::text)
+         Buffers: shared hit=3915
+         ->  Seq Scan on orders o1_0  (cost=0.00..3611.43 rows=99443 width=33) (actual time=0.006..8.302 rows=99443 loops=1)
+               Buffers: shared hit=2617
+         ->  Hash  (cost=2386.44..2386.44 rows=2039 width=33) (actual time=2.658..2.659 rows=2033 loops=1)
+               Buckets: 2048  Batches: 1  Memory Usage: 146kB
+               Buffers: shared hit=1298
+               ->  Bitmap Heap Scan on order_line ol1_0  (cost=32.22..2386.44 rows=2039 width=33) (actual time=0.481..2.152 rows=2033 loops=1)
+                     Recheck Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                     Heap Blocks: exact=1294
+                     Buffers: shared hit=1298
+                     ->  Bitmap Index Scan on ix_order_line_seller_id  (cost=0.00..31.71 rows=2039 width=0) (actual time=0.328..0.328 rows=2033 loops=1)
+                           Index Cond: ((seller_id)::text = '6560211a19b47992c3666cc44a7e94c0'::text)
+                           Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=22
+ Planning Time: 0.312 ms
+ Execution Time: 29.968 ms
+(21 rows)
+

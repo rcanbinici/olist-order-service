@@ -1,0 +1,53 @@
+-- page
+EXPLAIN (ANALYZE, BUFFERS)
+select o1_0.id,o1_0.approved_at,o1_0.customer_id,o1_0.delivered_to_carrier_at,o1_0.delivered_to_customer_at,o1_0.delivery_zip_code_prefix,o1_0.delivery_city,o1_0.delivery_state,o1_0.estimated_delivery_at,o1_0.purchased_at,o1_0.source_customer_id,o1_0.status,o1_0.version
+from orders o1_0 where o1_0.id in ((
+	select o2_0.id from orders o2_0 where o2_0.status='shipped' and 1=1
+	order by o2_0.purchased_at desc,1 desc offset 0 rows fetch first 20 rows only))
+order by o1_0.purchased_at desc,o1_0.id desc;
+                                                                                      QUERY PLAN                                                                                       
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=171.42..171.47 rows=20 width=176) (actual time=0.651..0.653 rows=20 loops=1)
+   Sort Key: o1_0.purchased_at DESC, o1_0.id DESC
+   Sort Method: quicksort  Memory: 29kB
+   Buffers: shared hit=91
+   ->  Nested Loop  (cost=2.50..170.98 rows=20 width=176) (actual time=0.074..0.589 rows=20 loops=1)
+         Buffers: shared hit=85
+         ->  HashAggregate  (cost=2.08..2.28 rows=20 width=33) (actual time=0.048..0.055 rows=20 loops=1)
+               Group Key: ("ANY_subquery".id)::text
+               Batches: 1  Memory Usage: 24kB
+               Buffers: shared hit=5
+               ->  Subquery Scan on "ANY_subquery"  (cost=0.42..2.03 rows=20 width=33) (actual time=0.022..0.040 rows=20 loops=1)
+                     Buffers: shared hit=5
+                     ->  Limit  (cost=0.42..1.83 rows=20 width=41) (actual time=0.021..0.036 rows=20 loops=1)
+                           Buffers: shared hit=5
+                           ->  Index Only Scan using ix_orders_status_purchased_at_id on orders o2_0  (cost=0.42..74.85 rows=1054 width=41) (actual time=0.019..0.031 rows=20 loops=1)
+                                 Index Cond: (status = 'shipped'::text)
+                                 Heap Fetches: 0
+                                 Buffers: shared hit=5
+         ->  Index Scan using pk_orders on orders o1_0  (cost=0.42..8.44 rows=1 width=176) (actual time=0.024..0.024 rows=1 loops=20)
+               Index Cond: ((id)::text = ("ANY_subquery".id)::text)
+               Buffers: shared hit=80
+ Planning:
+   Buffers: shared hit=329
+ Planning Time: 1.970 ms
+ Execution Time: 0.723 ms
+(25 rows)
+
+-- count
+EXPLAIN (ANALYZE, BUFFERS)
+select count(o1_0.id) from orders o1_0 where o1_0.status='shipped' and 1=1;
+                                                                           QUERY PLAN                                                                            
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=77.48..77.49 rows=1 width=8) (actual time=1.073..1.074 rows=1 loops=1)
+   Buffers: shared hit=17
+   ->  Index Only Scan using ix_orders_status_purchased_at_id on orders o1_0  (cost=0.42..74.85 rows=1054 width=33) (actual time=0.008..0.604 rows=1107 loops=1)
+         Index Cond: (status = 'shipped'::text)
+         Heap Fetches: 3
+         Buffers: shared hit=17
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.082 ms
+ Execution Time: 1.094 ms
+(10 rows)
+

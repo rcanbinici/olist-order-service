@@ -35,3 +35,6 @@ build/
 ### Local secrets and data ###
 .env
 data/
+
+### Load test results (raw) ###
+perf/results/

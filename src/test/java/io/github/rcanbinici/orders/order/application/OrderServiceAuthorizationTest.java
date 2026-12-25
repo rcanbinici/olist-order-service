@@ -50,7 +50,8 @@ class OrderServiceAuthorizationTest {
 
 	private final SellerRepository sellers = mock();
 
-	private final OrderService service = new OrderService(orders, customers, products, sellers, Clock.systemUTC());
+	private final OrderService service = new OrderService(orders, new OrderDetailReader(orders), customers, products,
+			sellers, Clock.systemUTC());
 
 	private final Customer customer = TestData.customer();
 
@@ -124,6 +125,19 @@ class OrderServiceAuthorizationTest {
 		Order order = storedOrder(caller, OrderStatus.CREATED);
 
 		assertThat(statusOf(() -> service.get(actor(caller), order.getId()))).isEqualTo(expected);
+	}
+
+	/** The order comes from the database for a status change, but may come from the cache for a read. */
+	@ParameterizedTest
+	@EnumSource
+	void theVisibilityRuleIsTheSameForAnOrderAndItsDetail(Caller caller) {
+		Order order = storedOrder(caller, OrderStatus.CREATED);
+		Order withoutLines = TestData.order(customer);
+
+		assertThat(OrderAccess.canSee(actor(caller), OrderDetail.from(order)))
+			.isEqualTo(OrderAccess.canSee(actor(caller), order));
+		assertThat(OrderAccess.canSee(actor(caller), OrderDetail.from(withoutLines)))
+			.isEqualTo(OrderAccess.canSee(actor(caller), withoutLines));
 	}
 
 	@Test
