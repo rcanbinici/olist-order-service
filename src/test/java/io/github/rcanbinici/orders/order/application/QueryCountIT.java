@@ -32,11 +32,11 @@ import org.springframework.data.domain.Sort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * Pins the number of SQL statements per read request, so that a change in it is always visible.
- * The expected values are the unoptimised baseline (N+1 queries); the next step of M6 lowers them.
+ * Pins the number of SQL statements per read request, so that an N+1 query cannot come back unnoticed. The numbers do
+ * not depend on how many orders a page has or how many lines an order has. There is no cache in this test.
  */
 @DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
-@Import({ TestcontainersConfiguration.class, OrderService.class })
+@Import({ TestcontainersConfiguration.class, OrderService.class, OrderDetailReader.class })
 class QueryCountIT {
 
 	private static final int ORDERS = 24;
@@ -108,30 +108,30 @@ class QueryCountIT {
 			return detail;
 		});
 
-		// Order, lines and payments, plus one for each of the 3 products and 2 categories.
-		assertThat(statements).isEqualTo(8);
+		// The order with its lines, products and categories, and the payments.
+		assertThat(statements).isEqualTo(2);
 	}
 
 	@Test
 	void listPageOfAdmin() {
-		// Page and count, plus the lines of each of the 20 orders.
-		assertThat(countStatements(() -> list(ADMIN, 20, ORDERS))).isEqualTo(22);
+		// Page, line totals and count.
+		assertThat(countStatements(() -> list(ADMIN, 20, ORDERS))).isEqualTo(3);
 	}
 
 	@Test
 	void listOfCustomer() {
 		Actor actor = new Actor("customer", Set.of(Role.CUSTOMER), customer.getId(), null);
 
-		// Page, plus the lines of each order. A first page that is not full needs no count query.
-		assertThat(countStatements(() -> list(actor, ORDERS_OF_CUSTOMER, ORDERS_OF_CUSTOMER))).isEqualTo(7);
+		// Page and line totals. A first page that is not full needs no count query.
+		assertThat(countStatements(() -> list(actor, ORDERS_OF_CUSTOMER, ORDERS_OF_CUSTOMER))).isEqualTo(2);
 	}
 
 	@Test
 	void listOfSeller() {
 		Actor actor = new Actor("seller", Set.of(Role.SELLER), null, seller.getId());
 
-		// Page and count, plus the lines of each of the 20 orders.
-		assertThat(countStatements(() -> list(actor, 20, ORDERS))).isEqualTo(22);
+		// Page, line totals and count.
+		assertThat(countStatements(() -> list(actor, 20, ORDERS))).isEqualTo(3);
 	}
 
 	private Page<OrderSummary> list(Actor actor, int expectedOrders, int expectedTotal) {

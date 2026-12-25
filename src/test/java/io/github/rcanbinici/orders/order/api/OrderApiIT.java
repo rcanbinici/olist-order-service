@@ -323,6 +323,25 @@ class OrderApiIT {
 			.jsonPath("$.page.totalPages").isEqualTo(2);
 	}
 
+	/** The Olist data has orders without lines. */
+	@Test
+	void theListShowsTheLineTotalsOfEachOrder() {
+		Order twoLines = saveOrder(customer, twoSellers.get(0), twoSellers.get(1));
+		Order noLines = saveOrder(customer);
+
+		String list = get("/api/orders").expectStatus()
+			.isOk()
+			.expectBody(String.class)
+			.returnResult()
+			.getResponseBody();
+
+		// Compared as text, because the amounts must keep two decimals.
+		String common = "\",\"customerId\":\"%s\",\"status\":\"created\",\"purchasedAt\":\"%s\","
+			.formatted(customer.getId(), TestData.PURCHASED_AT);
+		assertThat(list).contains(twoLines.getId() + common + "\"lineCount\":2,\"total\":25.00}")
+			.contains(noLines.getId() + common + "\"lineCount\":0,\"total\":0.00}");
+	}
+
 	@Test
 	void aCustomerOrdersOnlyForThemselves() {
 		client = clientOf("CUSTOMER", Map.of("customer_id", customer.getId()));

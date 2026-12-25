@@ -13,6 +13,10 @@ spring:
         default-page-size: 20
         max-page-size: 100
         serialization-mode: via_dto # stable page format, not the internals of PageImpl
+    redis:
+      # The cache is optional, so a slow Redis must not make requests slow.
+      timeout: 250ms
+      connect-timeout: 250ms
   web:
     locale: en                 # validation messages must not depend on the machine or the client
     locale-resolver: fixed
@@ -38,6 +42,9 @@ springdoc:
       use-pkce-with-authorization-code-grant: true
 
 management:
+  health:
+    redis:
+      enabled: false           # the service works without its cache, so Redis must not make it unhealthy
   endpoints:
     web:
       exposure:

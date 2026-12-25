@@ -33,7 +33,13 @@ final class OrderAccess {
 				|| order.getLines().stream().anyMatch(line -> actor.isSeller(line.getSeller().getId()));
 	}
 
-	/** The same rule as {@link #canSee}, as a query condition. */
+	/** The same rule as {@link #canSee(Actor, Order)}, for an order that may come from the cache. */
+	static boolean canSee(Actor actor, OrderDetail order) {
+		return actor.isAdmin() || actor.isCustomer(order.customerId())
+				|| order.lines().stream().anyMatch(line -> actor.isSeller(line.sellerId()));
+	}
+
+	/** The same rule as {@link #canSee(Actor, Order)}, as a query condition. */
 	static Specification<Order> visibleTo(Actor actor) {
 		return (order, query, cb) -> {
 			if (actor.isAdmin()) {

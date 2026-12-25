@@ -18,6 +18,7 @@ import io.github.rcanbinici.orders.customer.domain.CustomerRepository;
 import io.github.rcanbinici.orders.order.application.UnknownReferenceException.UnknownReference;
 import io.github.rcanbinici.orders.order.domain.Order;
 import io.github.rcanbinici.orders.order.domain.OrderIds;
+import io.github.rcanbinici.orders.order.domain.OrderLineTotals;
 import io.github.rcanbinici.orders.order.domain.OrderRepository;
 import io.github.rcanbinici.orders.order.domain.OrderStatus;
 import io.github.rcanbinici.orders.product.domain.Product;
@@ -25,8 +26,11 @@ import io.github.rcanbinici.orders.product.domain.ProductRepository;
 import io.github.rcanbinici.orders.seller.domain.Seller;
 import io.github.rcanbinici.orders.seller.domain.SellerRepository;
 import io.github.rcanbinici.orders.shared.Address;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.support.PageableExecutionUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +40,8 @@ public class OrderService {
 
 	private final OrderRepository orders;
 
+	private final OrderDetailReader orderDetails;
+
 	private final CustomerRepository customers;
 
 	private final ProductRepository products;
@@ -44,9 +50,10 @@ public class OrderService {
 
 	private final Clock clock;
 
-	public OrderService(OrderRepository orders, CustomerRepository customers, ProductRepository products,
-			SellerRepository sellers, Clock clock) {
+	public OrderService(OrderRepository orders, OrderDetailReader orderDetails, CustomerRepository customers,
+			ProductRepository products, SellerRepository sellers, Clock clock) {
 		this.orders = orders;
+		this.orderDetails = orderDetails;
 		this.customers = customers;
 		this.products = products;
 		this.sellers = sellers;
@@ -87,18 +94,27 @@ public class OrderService {
 		return OrderDetail.from(orders.save(order));
 	}
 
-	@Transactional(readOnly = true)
+	/**
+	 * The cache is shared by all callers, so every request checks whether this one may see the order. There is no
+	 * transaction here: an order from the cache should not need a database connection.
+	 */
 	public OrderDetail get(Actor actor, String orderId) {
-		return OrderDetail.from(findVisible(actor, orderId));
+		OrderDetail order = orderDetails.read(orderId);
+		if (!OrderAccess.canSee(actor, order)) {
+			throw new OrderNotFoundException(orderId);
+		}
+		return order;
 	}
 
 	@Transactional(readOnly = true)
 	public Page<OrderSummary> list(Actor actor, OrderFilter filter, Pageable pageable) {
-		return orders.findAll(OrderSpecifications.matching(filter).and(OrderAccess.visibleTo(actor)), pageable)
-			.map(OrderSummary::from);
+		Specification<Order> condition = OrderSpecifications.matching(filter).and(OrderAccess.visibleTo(actor));
+		List<Order> page = orders.findAll(OrderSpecifications.onPage(condition, pageable), pageable.getSort());
+		return PageableExecutionUtils.getPage(summaries(page), pageable, () -> orders.count(condition));
 	}
 
 	/** A change nobody could make now is illegal; one that only this caller cannot make is not permitted. */
+	@CacheEvict(cacheNames = OrderDetailReader.CACHE, key = "#orderId")
 	@Transactional
 	public OrderDetail changeStatus(Actor actor, String orderId, OrderStatus newStatus) {
 		Order order = findVisible(actor, orderId);
@@ -108,6 +124,19 @@ public class OrderService {
 		}
 		order.changeStatus(newStatus, clock.instant());
 		return OrderDetail.from(order);
+	}
+
+	/** One query for the lines of all orders, instead of one for each. */
+	private List<OrderSummary> summaries(List<Order> page) {
+		if (page.isEmpty()) {
+			return List.of();
+		}
+		Map<String, OrderLineTotals> totals = byId(orders.findLineTotals(page.stream().map(Order::getId).toList()),
+				OrderLineTotals::orderId);
+		return page.stream()
+			.map(order -> OrderSummary.from(order,
+					totals.getOrDefault(order.getId(), new OrderLineTotals(order.getId(), 0, Money.ZERO))))
+			.toList();
 	}
 
 	/** An order the actor may not see is reported exactly like one that does not exist. */
