@@ -147,6 +147,22 @@ class KeycloakSecurityIT {
 			.jsonPath("$.status").isEqualTo("approved");
 	}
 
+	/**
+	 * The subject is fixed in the realm file. Idempotency keys belong to it, so the replayer can resume a run after
+	 * Keycloak was recreated.
+	 */
+	@Test
+	void theReplayerActsAsAnAdmin() {
+		String token = clientCredentialsToken("olist-replayer");
+
+		String payload = new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
+		assertThat(payload).contains("\"sub\":\"5f0c2a7e-3b1d-4c86-9e52-7a4d1b8f6c30\"");
+		changeStatus(createdOrder, "approved", token).expectStatus()
+			.isOk()
+			.expectBody()
+			.jsonPath("$.status").isEqualTo("approved");
+	}
+
 	@Test
 	void aRequestWithoutATokenIsUnauthorized() {
 		RestTestClient.bindToServer()
@@ -223,6 +239,18 @@ class KeycloakSecurityIT {
 		form.add("client_id", clientId);
 		form.add("username", username);
 		form.add("password", username + "-dev-only");
+		return requestToken(form);
+	}
+
+	private static String clientCredentialsToken(String clientId) {
+		MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+		form.add("grant_type", "client_credentials");
+		form.add("client_id", clientId);
+		form.add("client_secret", clientId + "-dev-only");
+		return requestToken(form);
+	}
+
+	private static String requestToken(MultiValueMap<String, String> form) {
 		Map<String, Object> response = RestClient.create()
 			.post()
 			.uri(issuerUri() + "/protocol/openid-connect/token")

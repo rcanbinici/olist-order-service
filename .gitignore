@@ -38,3 +38,6 @@ data/
 
 ### Load test results (raw) ###
 perf/results/
+
+### Journals of the replayer ###
+replayer-state/
