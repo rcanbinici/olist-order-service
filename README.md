@@ -149,6 +149,35 @@ curl -i http://localhost:8080/api/orders \
   }'
 ```
 
+If the response gets lost, for example in a timeout, the client cannot know whether the order exists. With the optional
+header `Idempotency-Key` it can repeat the request safely. The key is any value of 1 to 255 printable ASCII characters
+without spaces, such as a UUID, and belongs to the user who sends it. For 24 hours, the same request with the same key
+creates no second order: the answer is again 201 with the same `Location`, plus the header `Idempotent-Replayed: true`,
+and the body is the order as it is now, not a copy of the first response. A different request with the same key is
+answered with 422, and a request that fails does not use up its key. This follows the
+[IETF draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) with two differences: the key
+is a plain value and not a quoted string, so quotes would be part of the key; and a request that arrives while the first
+one is still running waits for its result instead of being answered with 409. Run this twice in the same shell; after
+`unset KEY`, it creates a new order:
+
+```bash
+KEY=${KEY:-$(openssl rand -hex 16)}
+curl -i http://localhost:8080/api/orders \
+  -H "Authorization: Bearer $(token customer2)" \
+  -H "Idempotency-Key: $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "customerId": "ff22e30958c13ffe219db7d711e8f564",
+    "lines": [{
+      "productId": "b98992ea80b467987a7fbb88e7f2076a",
+      "sellerId": "25be943a321c8938947bdaabca979a90",
+      "price": 145.00,
+      "freightValue": 21.46
+    }],
+    "payments": [{"type": "credit_card", "installments": 3, "amount": 166.46}]
+  }'
+```
+
 Get an order. An order the caller may not see is answered with 404, as if it did not exist:
 
 ```bash

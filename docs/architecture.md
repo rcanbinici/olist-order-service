@@ -10,6 +10,7 @@ erDiagram
     orders ||--o{ payment : "is paid by"
     product ||--o{ order_line : "is sold in"
     seller ||--o{ order_line : fulfils
+    orders ||--o| idempotency_key : "was created with"
 
     category {
         varchar(100) name PK "Portuguese name"
@@ -77,6 +78,13 @@ erDiagram
         jsonb payload "the complete event"
         timestamptz created_at
         timestamptz published_at "null until Kafka has it"
+    }
+    idempotency_key {
+        varchar(255) caller PK "subject of the token"
+        varchar(255) idempotency_key PK
+        char(64) request_fingerprint "SHA-256 of the request"
+        varchar(32) order_id FK
+        timestamptz created_at "forgotten after 24 hours"
     }
 ```
 
@@ -171,7 +179,9 @@ The cache is optional: if Redis fails, requests use the database, and the health
 Other services learn about orders from the Kafka topic `orders.events`. Writing to PostgreSQL and to Kafka cannot be one
 transaction, and a crash between the two would lose an event or announce a change that never happened. So a change
 writes its event to the table `outbox_event` in the same transaction as the change itself, and a relay publishes the
-table afterwards.
+table afterwards. If the client sent an `Idempotency-Key`, the transaction that creates the order also stores that key
+in `idempotency_key`, whose primary key makes sure that repeated or simultaneous requests create only one order and one
+event.
 
 ```mermaid
 sequenceDiagram
@@ -239,7 +249,7 @@ sequenceDiagram
         API->>Keycloak: Fetch the realm's public keys (JWKS)
         Keycloak-->>API: Public keys
     end
-    API->>API: Check signature, issuer, expiry and audience
+    API->>API: Check signature, issuer, expiry, audience and subject
     Note over API: Invalid token: 401
     API->>API: Check the role for this endpoint
     Note over API: Unsuitable role or missing id claim: 403
