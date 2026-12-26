@@ -99,7 +99,8 @@ The service should not manage users or passwords itself.
   the delivery address. A seller-specific view with only their lines and the shipping address would follow the
   principle of data minimisation better.
 - **The admin is a stand-in.** Payment confirmation and delivery are made by a person with the ADMIN role. With events
-  (outbox) these could become service accounts that use the client credentials flow.
+  (outbox) these could become service accounts that use the client credentials flow. Since
+  [ADR-0007](0007-order-events.md) the replayer is one: the confidential client `olist-replayer`.
 - **The Keycloak setup is for development only:** plain HTTP, Keycloak's internal database, a client with
   password login, and demo users with known passwords. A shared environment would need TLS, an external database,
   no password-login client and real user management. The realm file is imported only when the realm does not exist,

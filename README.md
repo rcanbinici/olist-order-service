@@ -229,6 +229,8 @@ What a consumer must handle:
   history and publishes nothing. When such an order changes later, its first event is an `OrderStatusChanged` with
   `orderVersion` 1 or higher. A consumer that needs only new orders can ignore it; one that needs the whole order can get
   it with `GET /api/orders/{id}`.
+- **Unknown fields.** Within a schema version, new optional fields can be added. Ignore fields you do not know instead
+  of rejecting the event; a breaking change gets a new `schemaVersion`.
 
 Watch the topic with the console consumer in the Kafka container (stop it with Ctrl+C):
 
@@ -290,6 +292,7 @@ to see only new events.
 - [ADR-0004: API design](docs/adr/0004-api-design.md)
 - [ADR-0005: Security](docs/adr/0005-security.md)
 - [ADR-0006: Read performance](docs/adr/0006-read-performance.md)
+- [ADR-0007: Order events](docs/adr/0007-order-events.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),
