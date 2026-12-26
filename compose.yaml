@@ -92,6 +92,63 @@ services:
       start_period: 60s
       start_interval: 3s
 
+  # Collects the metrics of the application every 15 seconds. Development only: no login, and a short history.
+  prometheus:
+    image: 'prom/prometheus:v3.17.0'
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=3d'
+    environment:
+      GOMEMLIMIT: 230MiB       # the garbage collector works harder before the container reaches its limit
+    mem_limit: 256m
+    ports:
+      - '127.0.0.1:9090:9090'
+    # The application runs on the host. Docker Desktop knows this name by itself, Docker on Linux needs the entry.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:9090/-/ready']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    labels:
+      # The application starts without its monitoring, so Spring Boot must not wait for it.
+      org.springframework.boot.ignore: 'true'
+
+  # The data source and the dashboard come from the repository, so Grafana has no volume: changes made in the browser are
+  # lost with the container and must be exported into monitoring/grafana/dashboards.
+  grafana:
+    image: 'grafana/grafana:13.4.1'
+    environment:
+      # Without a password Grafana would use admin/admin, so a missing one stops Compose instead.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USERNAME:?set it in .env, see .env.example}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env, see .env.example}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      # The dashboard needs no plugins, and downloading the default ones slows down the start.
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+      GOMEMLIMIT: 460MiB
+    mem_limit: 512m
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:3000/api/health']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    labels:
+      org.springframework.boot.ignore: 'true'
+
 volumes:
   postgres-data:
   kafka-data:
+  prometheus-data:

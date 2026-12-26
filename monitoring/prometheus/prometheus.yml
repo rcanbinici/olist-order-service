@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: olist-order-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # The application on the host, started by the IDE or Maven.
+      - targets: ['host.docker.internal:8081']
+    dns_sd_configs:
+      # The application as the Compose service "app". While there is no such service there is no target either, instead of
+      # one that is always down. Prometheus then logs every 30 seconds that it cannot resolve the name; ignore that.
+      - names: ['app']
+        type: A
+        port: 8081

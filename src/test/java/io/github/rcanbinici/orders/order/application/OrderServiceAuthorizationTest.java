@@ -53,7 +53,7 @@ class OrderServiceAuthorizationTest {
 	private final IdempotentRequests idempotentRequests = mock();
 
 	private final OrderService service = new OrderService(orders, new OrderDetailReader(orders), customers, products,
-			sellers, mock(OrderEvents.class), idempotentRequests, Clock.systemUTC());
+			sellers, mock(OrderEvents.class), idempotentRequests, mock(OrderMetrics.class), Clock.systemUTC());
 
 	private final Customer customer = TestData.customer();
 

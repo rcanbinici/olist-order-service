@@ -3,8 +3,11 @@ package io.github.rcanbinici.orders.shared.security;
 import java.util.function.Supplier;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -40,6 +43,21 @@ public class SecurityConfiguration {
 
 	private static final String ADMIN = "ADMIN";
 
+	/**
+	 * Spring Security also protects the management port. Prometheus has no token, so the endpoints are open there; what
+	 * protects them is that the port is separate and by default only reachable from this machine. The matcher applies
+	 * only to requests on the management port. On the main port the same paths reach the chain below, which denies them.
+	 */
+	@Bean
+	@Order(Ordered.HIGHEST_PRECEDENCE)
+	SecurityFilterChain managementSecurityFilterChain(HttpSecurity http) {
+		return http.securityMatcher(EndpointRequest.toAnyEndpoint())
+			.authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
+			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.csrf(AbstractHttpConfigurer::disable)
+			.build();
+	}
+
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper) {
 		SecurityProblems problems = new SecurityProblems(jsonMapper);
@@ -47,7 +65,7 @@ public class SecurityConfiguration {
 		authenticationConverter.setJwtGrantedAuthoritiesConverter(new KeycloakRolesConverter());
 		return http
 			.authorizeHttpRequests(requests -> requests
-				.requestMatchers("/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
+				.requestMatchers("/livez", "/readyz", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/orders")
 				.access(roleWithItsClaim(CUSTOMER, ADMIN))

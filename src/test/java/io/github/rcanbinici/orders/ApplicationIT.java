@@ -26,8 +26,8 @@ class ApplicationIT {
 	}
 
 	@Test
-	void healthEndpointReportsUp() {
-		assertThat(mvc.get().uri("/actuator/health"))
+	void readinessProbeReportsUp() {
+		assertThat(mvc.get().uri("/readyz"))
 			.hasStatusOk()
 			.bodyJson()
 			.extractingPath("$.status")

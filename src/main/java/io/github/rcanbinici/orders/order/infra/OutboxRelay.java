@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import io.micrometer.core.instrument.Timer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,13 +44,16 @@ class OutboxRelay {
 
 	private final OutboxProperties properties;
 
+	private final OutboxMetrics metrics;
+
 	private final Clock clock;
 
 	OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, OutboxProperties properties,
-			Clock clock) {
+			OutboxMetrics metrics, Clock clock) {
 		this.outbox = outbox;
 		this.kafka = kafka;
 		this.properties = properties;
+		this.metrics = metrics;
 		this.clock = clock;
 	}
 
@@ -62,10 +66,12 @@ class OutboxRelay {
 		if (!outbox.tryLockForRelay()) {
 			return true;
 		}
+		Timer.Sample run = Timer.start();
 		List<OutboxEvent> events = outbox.findUnpublished(properties.relay().batchSize());
 		List<Long> published = new ArrayList<>();
 		boolean complete = send(events, published);
 		outbox.markPublished(published, clock.instant());
+		metrics.runFinished(run, published.size(), complete);
 		return complete;
 	}
 

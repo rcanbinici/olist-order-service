@@ -21,6 +21,8 @@ class OutboxRepository implements Outbox {
 	/** Any number that no other advisory lock in this database uses. */
 	static final long RELAY_LOCK = 7_301_946_250_118_334_201L;
 
+	private static final int BACKLOG_TIMEOUT_SECONDS = 2;
+
 	private final JdbcClient jdbc;
 
 	OutboxRepository(JdbcClient jdbc) {
@@ -79,8 +81,27 @@ class OutboxRepository implements Outbox {
 				""").param("limit", utc(limit)).param("maxRows", maxRows).update();
 	}
 
-	long countUnpublished() {
-		return jdbc.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL").query(Long.class).single();
+	/** Needs no lock, so it also works while a relay is publishing. */
+	Backlog findBacklog() {
+		return jdbc.sql("""
+				SELECT count(*) AS events, min(created_at) AS oldest
+				FROM outbox_event
+				WHERE published_at IS NULL
+				""")
+			.withQueryTimeout(BACKLOG_TIMEOUT_SECONDS)
+			.query((row, number) -> {
+				OffsetDateTime oldest = row.getObject("oldest", OffsetDateTime.class);
+				return new Backlog(row.getLong("events"), oldest == null ? null : oldest.toInstant());
+			})
+			.single();
+	}
+
+	/**
+	 * The events that are not published yet.
+	 *
+	 * @param oldest when the oldest of them was created; null if there are none
+	 */
+	record Backlog(long events, Instant oldest) {
 	}
 
 	// The PostgreSQL driver does not accept an Instant.

@@ -9,6 +9,8 @@ import static org.mockito.Mockito.times;
 
 import java.time.Duration;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaAdmin;
@@ -22,6 +24,8 @@ class OutboxScheduleTest {
 
 	private final KafkaAdmin kafkaAdmin = mock();
 
+	private final MeterRegistry meters = new SimpleMeterRegistry();
+
 	private IntervalTask publishing;
 
 	@BeforeEach
@@ -29,7 +33,7 @@ class OutboxScheduleTest {
 		ScheduledTaskRegistrar registrar = new ScheduledTaskRegistrar();
 		OutboxProperties properties = new OutboxProperties(
 				new OutboxProperties.Relay(true, Duration.ofMillis(300), 100), Duration.ofDays(7));
-		new OutboxSchedule(relay, mock(), kafkaAdmin, properties).configureTasks(registrar);
+		new OutboxSchedule(relay, mock(), kafkaAdmin, properties, new OutboxMetrics(meters)).configureTasks(registrar);
 		publishing = registrar.getFixedDelayTaskList().getFirst();
 	}
 
@@ -46,6 +50,7 @@ class OutboxScheduleTest {
 
 		then(relay).should(times(3)).publishBatch();
 		then(kafkaAdmin).should(never()).initialize();
+		assertThat(failedTopicChecks()).isZero();
 	}
 
 	@Test
@@ -59,6 +64,7 @@ class OutboxScheduleTest {
 
 		run(1);
 		then(relay).should(times(1)).publishBatch();
+		assertThat(failedTopicChecks()).isEqualTo(1);
 
 		run(1);
 		then(relay).should(times(2)).publishBatch();
@@ -66,6 +72,11 @@ class OutboxScheduleTest {
 		run(1);
 		then(relay).should(times(3)).publishBatch();
 		then(kafkaAdmin).should(times(2)).initialize();
+		assertThat(failedTopicChecks()).isEqualTo(1);
+	}
+
+	private double failedTopicChecks() {
+		return meters.get("orders.outbox.publish.failures").tag("stage", "topic").counter().count();
 	}
 
 	private void run(int times) {

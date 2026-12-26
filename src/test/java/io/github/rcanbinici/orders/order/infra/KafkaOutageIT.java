@@ -24,10 +24,13 @@ import io.github.rcanbinici.orders.product.domain.Product;
 import io.github.rcanbinici.orders.product.domain.ProductRepository;
 import io.github.rcanbinici.orders.seller.domain.Seller;
 import io.github.rcanbinici.orders.seller.domain.SellerRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -67,12 +70,18 @@ class KafkaOutageIT {
 	@Autowired
 	private KafkaConnectionDetails kafka;
 
+	@Autowired
+	private HealthEndpoint health;
+
+	@Autowired
+	private MeterRegistry meters;
+
 	@Test
 	void ordersAreCreatedAndChangedWithoutKafkaAndTheirEventsArriveLater(CapturedOutput output) {
 		CreateOrderCommand command = command();
 		// The producer has a connection before the outage, as in a running system.
 		String before = orderService.create(ADMIN, command).id();
-		await().atMost(Duration.ofSeconds(20)).until(() -> outbox.countUnpublished() == 0);
+		await().atMost(Duration.ofSeconds(20)).until(() -> outbox.findBacklog().events() == 0);
 
 		List<String> during = new ArrayList<>();
 		kafkaContainer.getDockerClient().pauseContainerCmd(kafkaContainer.getContainerId()).exec();
@@ -88,13 +97,17 @@ class KafkaOutageIT {
 			assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(4));
 
 			await().atMost(Duration.ofSeconds(40)).until(() -> output.getOut().contains("it stays in the outbox"));
-			assertThat(outbox.countUnpublished()).isEqualTo(9);
+			assertThat(outbox.findBacklog().events()).isEqualTo(9);
+			// The relay stops sending after the first failure, but the outage must still be visible.
+			await().atMost(Duration.ofSeconds(30)).until(() -> failures("topic") >= 1);
+			assertThat(failures("send")).isEqualTo(1);
+			assertThat(health.healthForPath("readiness").getStatus()).isEqualTo(Status.UP);
 		}
 		finally {
 			kafkaContainer.getDockerClient().unpauseContainerCmd(kafkaContainer.getContainerId()).exec();
 		}
 
-		await().atMost(Duration.ofSeconds(60)).until(() -> outbox.countUnpublished() == 0);
+		await().atMost(Duration.ofSeconds(60)).until(() -> outbox.findBacklog().events() == 0);
 		try (EventReader reader = new EventReader(kafka)) {
 			assertThat(versions(reader.readOrder(before))).containsExactly(0L);
 			for (String orderId : during) {
@@ -103,6 +116,10 @@ class KafkaOutageIT {
 				assertThat(versions(reader.readOrder(orderId))).isSorted().contains(0L, 1L, 2L);
 			}
 		}
+	}
+
+	private double failures(String stage) {
+		return meters.get("orders.outbox.publish.failures").tag("stage", stage).counter().count();
 	}
 
 	private static List<Long> versions(List<ConsumerRecord<String, String>> records) {

@@ -53,11 +53,13 @@ public class OrderService {
 
 	private final IdempotentRequests idempotentRequests;
 
+	private final OrderMetrics metrics;
+
 	private final Clock clock;
 
 	public OrderService(OrderRepository orders, OrderDetailReader orderDetails, CustomerRepository customers,
 			ProductRepository products, SellerRepository sellers, OrderEvents events,
-			IdempotentRequests idempotentRequests, Clock clock) {
+			IdempotentRequests idempotentRequests, OrderMetrics metrics, Clock clock) {
 		this.orders = orders;
 		this.orderDetails = orderDetails;
 		this.customers = customers;
@@ -65,6 +67,7 @@ public class OrderService {
 		this.sellers = sellers;
 		this.events = events;
 		this.idempotentRequests = idempotentRequests;
+		this.metrics = metrics;
 		this.clock = clock;
 	}
 
@@ -89,6 +92,7 @@ public class OrderService {
 		if (existingOrderId.isPresent()) {
 			// The caller may see it: the same request has the same customer, for whom they may create orders.
 			Order existing = orders.findById(existingOrderId.get()).orElseThrow();
+			metrics.replayed();
 			return new OrderCreation(OrderDetail.from(existing), true);
 		}
 		return new OrderCreation(createOrder(newOrderId, command), false);
@@ -124,6 +128,7 @@ public class OrderService {
 		Order saved = orders.save(order);
 		orders.flush();
 		events.created(saved);
+		metrics.placed();
 		return OrderDetail.from(saved);
 	}
 
@@ -162,6 +167,7 @@ public class OrderService {
 		// of one order get their outbox ids in the order of its versions.
 		orders.flush();
 		events.statusChanged(order, previousStatus, changedAt);
+		metrics.statusChanged(newStatus);
 		return OrderDetail.from(order);
 	}
 

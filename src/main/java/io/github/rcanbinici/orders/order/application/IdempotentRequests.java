@@ -15,11 +15,14 @@ class IdempotentRequests {
 
 	private final IdempotencyProperties properties;
 
+	private final OrderMetrics metrics;
+
 	private final Clock clock;
 
-	IdempotentRequests(IdempotencyKeys keys, IdempotencyProperties properties, Clock clock) {
+	IdempotentRequests(IdempotencyKeys keys, IdempotencyProperties properties, OrderMetrics metrics, Clock clock) {
 		this.keys = keys;
 		this.properties = properties;
+		this.metrics = metrics;
 		this.clock = clock;
 	}
 
@@ -43,6 +46,7 @@ class IdempotentRequests {
 			Optional<StoredKey> stored = keys.find(caller, key);
 			if (stored.isPresent()) {
 				if (!stored.get().requestFingerprint().equals(fingerprint)) {
+					metrics.keyReused();
 					throw new IdempotencyKeyReusedException();
 				}
 				return Optional.of(stored.get().orderId());
