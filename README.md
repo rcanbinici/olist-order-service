@@ -85,6 +85,9 @@ from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts onl
 orders a user may see and change depends on their role; the rules are in
 [docs/architecture.md](docs/architecture.md#security).
 
+The realm also has the client `olist-replayer` for the [replayer](#replayer), with the role ADMIN and the secret
+`olist-replayer-dev-only`, **for local development only** as well.
+
 The realm has four demo users. **Their passwords are for local development only:**
 
 | User | Password (dev only) | Role | Acts as |
@@ -237,6 +240,48 @@ docker compose exec kafka sh -c 'exec /opt/kafka/bin/kafka-console-consumer.sh \
 
 The application creates the topic when it starts. Settings are under `orders.outbox` in
 [application.yaml](src/main/resources/application.yaml); published events are deleted from the database after seven days.
+
+## Replayer
+The replayer in [replayer/](replayer) is a separate command line program that turns the Olist history into live
+traffic. It reads historical orders from the CSV files and sends them through the API as new orders, with the same
+customer, products, sellers, prices and payments, followed by their status changes. The service gives the new orders its
+own times; what stays from history is the order of the actions and the gaps between them, divided by the speed. Every
+action produces an [event](#events), and the events of one order arrive in lifecycle order.
+
+It needs the running Compose stack, the running application and the [imported data](#data):
+
+```bash
+./mvnw -f replayer/pom.xml verify
+export REPLAYER_CLIENT_SECRET=olist-replayer-dev-only
+java -jar replayer/target/olist-replayer.jar --from 2017-05-01 --limit 20
+```
+
+If Keycloak was started before the realm had this client, recreate it as described under [Security](#security).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--from`, `--to` | no limit | Purchase days to replay; `--to` is exclusive |
+| `--limit` | 500 | Number of orders, earliest purchases first, including those that are skipped |
+| `--speed` | 86400 | Seconds of history per real second; the default is one day per second |
+| `--max-rate` | 20 | Most requests per second. If this holds the replay back, it falls behind and catches up later |
+| `--workers` | 4 | Orders that are processed at the same time |
+
+`--help` lists all options. Every ten seconds a line shows the history time reached, the counts and the lag; a summary
+follows at the end. Orders that the API cannot accept are skipped and counted with the reason, for example orders without
+items or with payments that do not match their total.
+
+**Resuming.** The program writes every finished step to a journal in `replayer-state/`. If it stops, for example with
+Ctrl+C or because the service is down for more than a minute, continue the run with the id it printed at the start:
+
+```bash
+java -jar replayer/target/olist-replayer.jar --resume <run id>
+```
+
+No order is created twice, because every create has an `Idempotency-Key` that is the same in the resumed run. The
+service forgets these keys after 24 hours, so a run cannot be resumed more than 23 hours after its start.
+
+To watch the replay, start the console consumer from [Events](#events) in a second terminal, without `--from-beginning`
+to see only new events.
 
 ## Design decisions
 - [ADR-0001: Technology stack](docs/adr/0001-tech-stack.md)
