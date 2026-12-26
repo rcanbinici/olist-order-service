@@ -74,16 +74,16 @@ Requires Java 25 and Docker.
 cp .env.example .env   # then set your own credentials
 docker compose up -d
 ./mvnw spring-boot:run
-curl http://localhost:8080/actuator/health
+curl http://localhost:8080/readyz
 ```
 
 Run all tests (Docker must be running): `./mvnw verify`
 
 ## Security
-`docker compose up -d` starts PostgreSQL, Redis, Kafka and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
-from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts only access tokens of that realm. Which
-orders a user may see and change depends on their role; the rules are in
-[docs/architecture.md](docs/architecture.md#security).
+`docker compose up -d` starts PostgreSQL, Redis, Kafka, the [monitoring](#monitoring) and a Keycloak at
+<http://localhost:8180>, which imports the realm `olist` from [keycloak/olist-realm.json](keycloak/olist-realm.json).
+The API accepts only access tokens of that realm. Which orders a user may see and change depends on their role; the
+rules are in [docs/architecture.md](docs/architecture.md#security).
 
 The realm also has the client `olist-replayer` for the [replayer](#replayer), with the role ADMIN and the secret
 `olist-replayer-dev-only`, **for local development only** as well.
@@ -284,6 +284,43 @@ service forgets these keys after 24 hours, so a run cannot be resumed more than 
 
 To watch the replay, start the console consumer from [Events](#events) in a second terminal, without `--from-beginning`
 to see only new events.
+
+## Monitoring
+Prometheus collects the metrics of the application, and Grafana shows them in the dashboard "Olist order service":
+
+```bash
+docker compose up -d --wait prometheus grafana
+```
+
+Open <http://localhost:3000/d/olist-order-service> and log in with `GRAFANA_ADMIN_USERNAME` and `GRAFANA_ADMIN_PASSWORD`
+from `.env`. Whether Prometheus reaches the application is shown at <http://localhost:9090/targets>. The dashboard is a
+file in [monitoring/grafana/dashboards](monitoring/grafana/dashboards), so changes made in the browser are not kept.
+
+**Ports.** Health details and metrics are on a management port of their own, 8081. They need no token, so Prometheus
+scrapes without credentials. The port is therefore meant to stay internal while the API is public, and by default it
+accepts only connections from the same machine. The main port has only the probes `/livez` (is the process alive?) and
+`/readyz` (can it serve requests, including its database?), which say nothing but `UP` or `DOWN`. Redis and Kafka are
+not part of `/readyz`, because the service works without them.
+
+| Address | Content |
+|---|---|
+| <http://localhost:8080/livez>, <http://localhost:8080/readyz> | Probes, without details |
+| <http://localhost:8081/actuator/health> | Health with details |
+| <http://localhost:8081/actuator/prometheus> | All metrics |
+
+`MANAGEMENT_PORT` and `MANAGEMENT_ADDRESS` change the port and the address. With Docker Desktop, Prometheus reaches the
+application although it listens only on 127.0.0.1. With Docker on Linux it does not: start the application with
+`MANAGEMENT_ADDRESS=0.0.0.0` there, and keep the port closed to other machines.
+
+**During a [replay](#replayer)** these panels matter most:
+
+- *Create requests* and *status changes per minute* show the traffic of the replayer; *replayed* rises only when it
+  repeats a request, for example after `--resume`.
+- *Unpublished events* and *Age of the oldest unpublished event* should stay near 0. If both keep growing, the relay does
+  not keep up or Kafka is down; *Published and failed per minute* tells which. Try it with `docker compose stop kafka`:
+  orders are still accepted, and after `docker compose start kafka` both values fall back to 0.
+- *Latency* and *Database connections* show when the service itself reaches its limit: waiting connections appear before
+  errors do.
 
 ## Design decisions
 - [ADR-0001: Technology stack](docs/adr/0001-tech-stack.md)

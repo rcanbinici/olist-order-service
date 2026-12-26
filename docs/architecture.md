@@ -222,11 +222,27 @@ sequenceDiagram
   repeated, so consumers can see the versions 0, 1, 0, 1; the [README](../README.md#events) says how to handle that.
 - **No "last published id".** Ids are assigned at the insert, but transactions commit in any order. An event with a lower
   id can appear after one with a higher id, so the relay always looks for rows without `published_at`.
-- **Kafka is down.** The outbox grows and the relay retries. The gauge `orders.outbox.unpublished` counts the waiting
-  events.
+- **Kafka is down.** The outbox grows and the relay retries. The gauges `orders.outbox.unpublished` and
+  `orders.outbox.oldest.age` show how many events wait and for how long. They are refreshed every ten seconds, not by the
+  scrape, so the metrics stay available when the database does not answer.
 - **Cleanup.** Once an hour, events that were published more than seven days ago are deleted.
 
 The bulk import writes no events, because it loads history.
+
+## Metrics
+
+Prometheus reads the metrics from the management port; the [README](../README.md#monitoring) describes the ports and the
+dashboard. Known limits:
+
+- **The outbox gauges notice an outage late.** When the database stops answering, they can keep their last value for up
+  to about 40 seconds: the refresh first waits for a connection (Hikari's connection timeout) and only then reports NaN.
+- **A query that hangs has no limit.** If the connection hangs in the middle of a query, no timeout ends it, because the
+  `socketTimeout` of pgjdbc is off; the query timeout only asks the server to cancel. Scrapes are not affected, because
+  they never read the database, but the outbox gauges stay at their last value. A `socketTimeout` would close the gap,
+  but it applies to every query, including the import and long migrations, so it is left to production tuning.
+- **The first requests are missing from rates.** An HTTP series appears with its first request, and Prometheus sees an
+  increase only between two values, so `rate()` panels miss that first step. The service's own counters are registered
+  at 0 when it starts and do not have this problem.
 
 ## Security
 
