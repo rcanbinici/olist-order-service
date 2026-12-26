@@ -47,10 +47,10 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 - Done when: the README shows measured before/after numbers.
 
 ## M7 — Events
-- [ ] Outbox table written in the same transaction as the order change
-- [ ] Relay publishes OrderCreated and OrderStatusChanged to Kafka; at-least-once, idempotent key
+- [x] Outbox table written in the same transaction as the order change
+- [x] Relay publishes OrderCreated and OrderStatusChanged to Kafka; at-least-once, idempotent key
 - [ ] Replayer: replays Olist history as live API traffic at N× speed
-- [ ] Integration test with Testcontainers Kafka
+- [x] Integration test with Testcontainers Kafka
 - Done when: killing the app mid-publish loses no events (test or documented drill).
 
 ## M8 — Operations and showcase

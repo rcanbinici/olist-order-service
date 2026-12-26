@@ -6,8 +6,8 @@ publishing every change to Kafka through a transactional outbox.
 > Work in progress — see [docs/PLAN.md](docs/PLAN.md).
 
 ## Architecture
-Database schema (ER diagram), the Order aggregate, the import flow, the cache and the security rules are described in
-[docs/architecture.md](docs/architecture.md).
+Database schema (ER diagram), the Order aggregate, the import flow, the cache, the outbox and the security rules are
+described in [docs/architecture.md](docs/architecture.md).
 
 ## Results
 
@@ -80,7 +80,7 @@ curl http://localhost:8080/actuator/health
 Run all tests (Docker must be running): `./mvnw verify`
 
 ## Security
-`docker compose up -d` starts PostgreSQL, Redis and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
+`docker compose up -d` starts PostgreSQL, Redis, Kafka and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
 from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts only access tokens of that realm. Which
 orders a user may see and change depends on their role; the rules are in
 [docs/architecture.md](docs/architecture.md#security).
@@ -172,6 +172,42 @@ curl http://localhost:8080/api/orders/<id>/status-changes \
   -H 'Content-Type: application/json' \
   -d '{"status": "approved"}'
 ```
+
+## Events
+Every order that is created or changed through the API is published to the Kafka topic `orders.events`. The event is
+stored in the same transaction as the change and sent shortly after it, so the API also works while Kafka is down; see
+[docs/architecture.md](docs/architecture.md#events-and-the-outbox).
+
+| Event type | When | Data | Schema |
+|---|---|---|---|
+| `OrderCreated` | A new order, always `orderVersion` 0 | The complete order with lines, payments and totals | [order-created.v1](src/main/resources/events/order-created.v1.schema.json) |
+| `OrderStatusChanged` | A status change, `orderVersion` 1 or higher | Previous status, new status and time | [order-status-changed.v1](src/main/resources/events/order-status-changed.v1.schema.json) |
+
+The message key is the order id, so all events of one order are in the same partition. The value is JSON with the
+envelope `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `orderId`, `orderVersion` and the `data` of the event
+type; `eventId` and `eventType` are also message headers. Amounts are strings such as `"145.00"`, and times are UTC.
+
+What a consumer must handle:
+
+- **Repeated events.** Delivery is at least once. If the application crashes after sending a batch and before marking it
+  as published, the whole batch is sent again. A repeated older event can therefore arrive after a newer one, for example
+  with the versions 0, 1, 0, 1. Either remember each processed `eventId` and skip events that were already processed, or
+  ignore an event whose `orderVersion` is not higher than the last one processed for that order.
+- **Unknown orders.** The orders imported from the Olist data have no `OrderCreated` event, because the import loads
+  history and publishes nothing. When such an order changes later, its first event is an `OrderStatusChanged` with
+  `orderVersion` 1 or higher. A consumer that needs only new orders can ignore it; one that needs the whole order can get
+  it with `GET /api/orders/{id}`.
+
+Watch the topic with the console consumer in the Kafka container (stop it with Ctrl+C):
+
+```bash
+docker compose exec kafka sh -c 'exec /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic orders.events --from-beginning \
+  --formatter-property print.key=true --formatter-property print.headers=true'
+```
+
+The application creates the topic when it starts. Settings are under `orders.outbox` in
+[application.yaml](src/main/resources/application.yaml); published events are deleted from the database after seven days.
 
 ## Design decisions
 - [ADR-0001: Technology stack](docs/adr/0001-tech-stack.md)

@@ -69,6 +69,15 @@ erDiagram
         integer installments
         numeric amount "12,2"
     }
+    outbox_event {
+        bigint id PK "publishing order"
+        uuid event_id UK
+        varchar(32) aggregate_id "order id, no foreign key"
+        varchar(64) event_type
+        jsonb payload "the complete event"
+        timestamptz created_at
+        timestamptz published_at "null until Kafka has it"
+    }
 ```
 
 ## The Order aggregate
@@ -156,6 +165,58 @@ A status change reads the order from the database, never from the cache, and evi
 The cache is optional: if Redis fails, requests use the database, and the health endpoint stays up.
 `spring.cache.type=none` switches it off. In rare cases a cached order can be out of date for up to ten minutes; see
 [performance.md](performance.md#when-the-cache-can-be-out-of-date).
+
+## Events and the outbox
+
+Other services learn about orders from the Kafka topic `orders.events`. Writing to PostgreSQL and to Kafka cannot be one
+transaction, and a crash between the two would lose an event or announce a change that never happened. So a change
+writes its event to the table `outbox_event` in the same transaction as the change itself, and a relay publishes the
+table afterwards.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant API as OrderService
+    participant DB as PostgreSQL
+    participant Relay as OutboxRelay
+    participant Kafka as Kafka (orders.events)
+    Client->>API: Create an order or change its status
+    rect rgba(128, 128, 128, 0.15)
+        Note over API,DB: One transaction
+        API->>DB: Insert or update the order (new version)
+        API->>DB: Insert the event into outbox_event
+    end
+    API-->>Client: 201 or 200, even while Kafka is down
+    loop Every 500 ms
+        rect rgba(128, 128, 128, 0.15)
+            Note over DB,Relay: One transaction
+            Relay->>DB: Try the advisory lock
+            Relay->>DB: Read the oldest unpublished events
+            Relay->>Kafka: Send the events, key = order id
+            Kafka-->>Relay: Acknowledge
+            alt Normal case
+                Relay->>DB: Set published_at and commit
+            else Crash before the commit
+                Note over DB,Relay: The events are still unpublished
+                Relay->>Kafka: The next run sends them again
+                Note over Kafka: Duplicates, but nothing is lost
+            end
+        end
+    end
+```
+
+- **One relay at a time.** The advisory lock belongs to the relay's transaction. An instance that does not get it skips
+  the run, and if the instance that holds it dies, PostgreSQL releases it.
+- **Order.** Two events of the same order are never on their way at the same time: the second is sent only after Kafka
+  has acknowledged the first. Events are marked in id order up to the first failure. After a crash a whole batch is
+  repeated, so consumers can see the versions 0, 1, 0, 1; the [README](../README.md#events) says how to handle that.
+- **No "last published id".** Ids are assigned at the insert, but transactions commit in any order. An event with a lower
+  id can appear after one with a higher id, so the relay always looks for rows without `published_at`.
+- **Kafka is down.** The outbox grows and the relay retries. The gauge `orders.outbox.unpublished` counts the waiting
+  events.
+- **Cleanup.** Once an hour, events that were published more than seven days ago are deleted.
+
+The bulk import writes no events, because it loads history.
 
 ## Security
 
