@@ -48,15 +48,18 @@ public class OrderService {
 
 	private final SellerRepository sellers;
 
+	private final OrderEvents events;
+
 	private final Clock clock;
 
 	public OrderService(OrderRepository orders, OrderDetailReader orderDetails, CustomerRepository customers,
-			ProductRepository products, SellerRepository sellers, Clock clock) {
+			ProductRepository products, SellerRepository sellers, OrderEvents events, Clock clock) {
 		this.orders = orders;
 		this.orderDetails = orderDetails;
 		this.customers = customers;
 		this.products = products;
 		this.sellers = sellers;
+		this.events = events;
 		this.clock = clock;
 	}
 
@@ -91,7 +94,10 @@ public class OrderService {
 		for (CreateOrderCommand.Payment payment : command.payments()) {
 			order.addPayment(payment.type(), payment.installments(), money(payment.amount()));
 		}
-		return OrderDetail.from(orders.save(order));
+		Order saved = orders.save(order);
+		orders.flush();
+		events.created(saved);
+		return OrderDetail.from(saved);
 	}
 
 	/**
@@ -122,7 +128,13 @@ public class OrderService {
 		if (!OrderAccess.canChangeStatus(actor, order, newStatus)) {
 			throw new StatusChangeNotPermittedException(order.getStatus(), newStatus);
 		}
-		order.changeStatus(newStatus, clock.instant());
+		OrderStatus previousStatus = order.getStatus();
+		Instant changedAt = clock.instant();
+		order.changeStatus(newStatus, changedAt);
+		// The update increases the version, which the event needs. It also locks the row until the commit, so the events
+		// of one order get their outbox ids in the order of its versions.
+		orders.flush();
+		events.statusChanged(order, previousStatus, changedAt);
 		return OrderDetail.from(order);
 	}
 

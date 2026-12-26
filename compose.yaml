@@ -53,5 +53,45 @@ services:
       timeout: 5s
       retries: 10
 
+  # Development mode: one node is both broker and controller (KRaft, no ZooKeeper), without TLS or logins. The topics are
+  # in a volume because the application deletes published events from its outbox after some days.
+  kafka:
+    image: 'apache/kafka:4.4.0'
+    environment:
+      # Kafka writes this id into its storage and refuses to start with another one. It is fixed here so that a recreated
+      # container always matches the storage in the volume, whatever default the image has. It is not a secret.
+      CLUSTER_ID: PGIx_ClCQLO1NhyLD7_DHg
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
+      # Clients are sent to this address after the first contact, so it must work from the host.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # The application declares its topics. A misspelled name must fail instead of creating a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      # Internal topics want three replicas by default, which one node cannot give.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - '127.0.0.1:9092:9092'
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      # A real request, because the port can be open before the broker answers. It starts a small JVM, so not too often.
+      test: ['CMD-SHELL', 'KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092']
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+      start_interval: 3s
+
 volumes:
   postgres-data:
+  kafka-data:

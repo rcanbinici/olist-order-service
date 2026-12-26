@@ -90,6 +90,15 @@ class OlistImportJobIT {
 		assertThat(tableCounts()).isEqualTo(expectedCounts());
 	}
 
+	/** The files are history, not changes that other services should react to. */
+	@Test
+	void theImportWritesNoEvents() throws Exception {
+		runSuccessfully();
+
+		assertThat(count("orders")).isPositive();
+		assertThat(count("outbox_event")).isZero();
+	}
+
 	@Test
 	void secondRunChangesNothing() throws Exception {
 		runSuccessfully();

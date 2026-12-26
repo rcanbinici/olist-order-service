@@ -5,7 +5,15 @@ spring:
   batch:
     job:
       enabled: true
+  kafka:
+    admin:
+      auto-create: false       # the import writes history, not events, so it does not need Kafka
 
 app:
   import:
     input-dir: data/olist
+
+orders:
+  outbox:
+    relay:
+      enabled: false

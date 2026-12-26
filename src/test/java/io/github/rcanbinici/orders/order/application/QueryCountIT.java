@@ -61,6 +61,10 @@ class QueryCountIT {
 	@MockitoBean
 	private Clock clock;
 
+	/** Needed to create the service; only changes write events. */
+	@MockitoBean
+	private OrderEvents events;
+
 	private Customer customer;
 
 	private Seller seller;

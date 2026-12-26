@@ -51,7 +51,7 @@ class OrderServiceAuthorizationTest {
 	private final SellerRepository sellers = mock();
 
 	private final OrderService service = new OrderService(orders, new OrderDetailReader(orders), customers, products,
-			sellers, Clock.systemUTC());
+			sellers, mock(OrderEvents.class), Clock.systemUTC());
 
 	private final Customer customer = TestData.customer();
 
