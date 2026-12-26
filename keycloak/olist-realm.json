@@ -139,6 +139,35 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "olist-replayer",
+      "name": "DEV ONLY: replayer",
+      "description": "DEV ONLY. The replayer (see replayer/) gets its tokens with the client credentials grant. The secret is dev only. Never create this client with this secret in a shared environment.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "olist-replayer-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "redirectUris": [],
+      "webOrigins": [],
+      "protocolMappers": [
+        {
+          "name": "order-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "olist-order-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -189,6 +218,13 @@
       "firstName": "Demo",
       "lastName": "Admin One",
       "credentials": [{ "type": "password", "value": "admin1-dev-only", "temporary": false }],
+      "realmRoles": ["ADMIN"]
+    },
+    {
+      "id": "5f0c2a7e-3b1d-4c86-9e52-7a4d1b8f6c30",
+      "username": "service-account-olist-replayer",
+      "enabled": true,
+      "serviceAccountClientId": "olist-replayer",
       "realmRoles": ["ADMIN"]
     }
   ]

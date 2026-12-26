@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -48,23 +49,52 @@ public class OrderService {
 
 	private final SellerRepository sellers;
 
+	private final OrderEvents events;
+
+	private final IdempotentRequests idempotentRequests;
+
 	private final Clock clock;
 
 	public OrderService(OrderRepository orders, OrderDetailReader orderDetails, CustomerRepository customers,
-			ProductRepository products, SellerRepository sellers, Clock clock) {
+			ProductRepository products, SellerRepository sellers, OrderEvents events,
+			IdempotentRequests idempotentRequests, Clock clock) {
 		this.orders = orders;
 		this.orderDetails = orderDetails;
 		this.customers = customers;
 		this.products = products;
 		this.sellers = sellers;
+		this.events = events;
+		this.idempotentRequests = idempotentRequests;
 		this.clock = clock;
 	}
 
 	@Transactional
 	public OrderDetail create(Actor actor, CreateOrderCommand command) {
-		if (!OrderAccess.canCreateFor(actor, command.customerId())) {
-			throw new OrderCreationNotPermittedException(command.customerId());
+		requireCreationPermitted(actor, command);
+		return createOrder(OrderIds.newId(), command);
+	}
+
+	/**
+	 * Creates the order only once, however often the caller repeats the request with the same key. A repetition gets
+	 * the order as it is now, from the database, because the cache can be out of date.
+	 */
+	@Transactional
+	public OrderCreation create(Actor actor, CreateOrderCommand command, String idempotencyKey) {
+		requireCreationPermitted(actor, command);
+		String newOrderId = OrderIds.newId();
+		// Before the references, the payment total and the delivery address are checked: a changed request with a used
+		// key is reported as that, even if one of those is wrong too.
+		Optional<String> existingOrderId = idempotentRequests.claim(actor.userId(), idempotencyKey, command,
+				newOrderId);
+		if (existingOrderId.isPresent()) {
+			// The caller may see it: the same request has the same customer, for whom they may create orders.
+			Order existing = orders.findById(existingOrderId.get()).orElseThrow();
+			return new OrderCreation(OrderDetail.from(existing), true);
 		}
+		return new OrderCreation(createOrder(newOrderId, command), false);
+	}
+
+	private OrderDetail createOrder(String orderId, CreateOrderCommand command) {
 		Set<String> productIds = distinct(command.lines(), CreateOrderCommand.Line::productId);
 		Set<String> sellerIds = distinct(command.lines(), CreateOrderCommand.Line::sellerId);
 		Customer customer = customers.findById(command.customerId()).orElse(null);
@@ -82,7 +112,7 @@ public class OrderService {
 		}
 		requirePaymentsToMatchLines(command);
 
-		Order order = new Order(OrderIds.newId(), customer, OrderStatus.CREATED, clock.instant(),
+		Order order = new Order(orderId, customer, OrderStatus.CREATED, clock.instant(),
 				deliveryAddress(command.deliveryAddress(), customer));
 		for (CreateOrderCommand.Line line : command.lines()) {
 			order.addLine(productsById.get(line.productId()), sellersById.get(line.sellerId()),
@@ -91,7 +121,10 @@ public class OrderService {
 		for (CreateOrderCommand.Payment payment : command.payments()) {
 			order.addPayment(payment.type(), payment.installments(), money(payment.amount()));
 		}
-		return OrderDetail.from(orders.save(order));
+		Order saved = orders.save(order);
+		orders.flush();
+		events.created(saved);
+		return OrderDetail.from(saved);
 	}
 
 	/**
@@ -122,7 +155,13 @@ public class OrderService {
 		if (!OrderAccess.canChangeStatus(actor, order, newStatus)) {
 			throw new StatusChangeNotPermittedException(order.getStatus(), newStatus);
 		}
-		order.changeStatus(newStatus, clock.instant());
+		OrderStatus previousStatus = order.getStatus();
+		Instant changedAt = clock.instant();
+		order.changeStatus(newStatus, changedAt);
+		// The update increases the version, which the event needs. It also locks the row until the commit, so the events
+		// of one order get their outbox ids in the order of its versions.
+		orders.flush();
+		events.statusChanged(order, previousStatus, changedAt);
 		return OrderDetail.from(order);
 	}
 
@@ -144,6 +183,12 @@ public class OrderService {
 		return orders.findById(orderId)
 			.filter(order -> OrderAccess.canSee(actor, order))
 			.orElseThrow(() -> new OrderNotFoundException(orderId));
+	}
+
+	private static void requireCreationPermitted(Actor actor, CreateOrderCommand command) {
+		if (!OrderAccess.canCreateFor(actor, command.customerId())) {
+			throw new OrderCreationNotPermittedException(command.customerId());
+		}
 	}
 
 	private static void requirePaymentsToMatchLines(CreateOrderCommand command) {
@@ -173,11 +218,11 @@ public class OrderService {
 
 	// The same scale as the numeric(12,2) columns, so a create response equals a later read. The API has
 	// already rejected more than two fraction digits, so rounding here would be a bug.
-	private static BigDecimal money(BigDecimal amount) {
+	static BigDecimal money(BigDecimal amount) {
 		return amount.setScale(2, RoundingMode.UNNECESSARY);
 	}
 
-	private static Instant toDatabasePrecision(Instant instant) {
+	static Instant toDatabasePrecision(Instant instant) {
 		return instant == null ? null : instant.truncatedTo(ChronoUnit.MICROS);
 	}
 

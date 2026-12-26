@@ -80,7 +80,7 @@ class OlistImportJobIT {
 			Files.copy(SAMPLE.resolve(file.fileName()), inputDir.resolve(file.fileName()),
 					StandardCopyOption.REPLACE_EXISTING);
 		}
-		jdbc.execute("TRUNCATE category, product, seller, customer, orders, order_line, payment");
+		jdbc.execute("TRUNCATE category, product, seller, customer, orders, order_line, payment, idempotency_key");
 	}
 
 	@Test
@@ -88,6 +88,15 @@ class OlistImportJobIT {
 		runSuccessfully();
 
 		assertThat(tableCounts()).isEqualTo(expectedCounts());
+	}
+
+	/** The files are history, not changes that other services should react to. */
+	@Test
+	void theImportWritesNoEvents() throws Exception {
+		runSuccessfully();
+
+		assertThat(count("orders")).isPositive();
+		assertThat(count("outbox_event")).isZero();
 	}
 
 	@Test

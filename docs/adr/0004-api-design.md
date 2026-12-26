@@ -110,7 +110,8 @@ Other facts that shaped the design:
   and every page runs a count query. Both are left for the performance milestone, which measures this version
   first.
 - **No idempotency for creates.** A client that retries a timed-out `POST` can create the order twice. An
-  `Idempotency-Key` header is planned together with the event relay, which needs it.
+  `Idempotency-Key` header is planned together with the event relay, which needs it. Superseded by
+  [ADR-0007](0007-order-events.md): since M7, creates accept an `Idempotency-Key`.
 - **No API versioning.** There is one version; Spring Framework 7's built-in versioning can be added when a
   breaking change is needed.
 - **Known gaps:** an unparseable `page` or `size` falls back to the defaults (Spring Data's behaviour);

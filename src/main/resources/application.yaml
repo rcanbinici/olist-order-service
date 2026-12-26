@@ -27,6 +27,27 @@ spring:
           # The signing keys are fetched when the first token arrives, so the application starts without Keycloak.
           issuer-uri: http://localhost:8180/realms/olist
           audiences: olist-order-service
+  kafka:
+    bootstrap-servers: localhost:9092
+    admin:
+      operation-timeout: 10s   # limits how long a start without Kafka is delayed
+    producer:
+      # A row counts as published only after an acknowledgement, so no acknowledged event may get lost or reordered.
+      # Idempotence keeps retries from duplicating or reordering events; it needs acks=all and at most 5 requests in
+      # flight. These are the defaults, but the outbox depends on them.
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        # The relay holds a database connection while it waits, so it must give up much sooner than the default of one
+        # minute (max.block.ms) or two (delivery.timeout.ms). The outbox keeps the events, and the next run retries.
+        # Kafka requires delivery.timeout.ms >= linger.ms + request.timeout.ms.
+        max.block.ms: 5000
+        linger.ms: 5
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   flyway:
     enabled: true
   batch:
@@ -34,6 +55,19 @@ spring:
       enabled: false           # jobs run only in the "import" profile
     jdbc:
       initialize-schema: never # Flyway creates the Spring Batch tables
+
+orders:
+  outbox:
+    relay:
+      enabled: true            # false switches off publishing and cleanup, but events are still written
+      delay: 500ms             # pause between two runs
+      batch-size: 100
+    retention: 7d              # published events are deleted after this time
+  idempotency:
+    retention: 24h             # after this time, a request with the same Idempotency-Key creates a new order
+    cleanup:
+      enabled: true            # false keeps expired keys in the table, but they are still ignored
+      delay: 1h                # pause between two runs
 
 springdoc:
   swagger-ui:

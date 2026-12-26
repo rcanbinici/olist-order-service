@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 
 import io.github.rcanbinici.orders.order.application.DeliveryAddressRequiredException;
+import io.github.rcanbinici.orders.order.application.IdempotencyKeyReusedException;
 import io.github.rcanbinici.orders.order.application.OrderCreationNotPermittedException;
 import io.github.rcanbinici.orders.order.application.OrderNotFoundException;
 import io.github.rcanbinici.orders.order.application.PaymentTotalMismatchException;
@@ -17,6 +18,7 @@ import io.github.rcanbinici.orders.shared.Problems;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.core.MethodParameter;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -26,11 +28,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -91,6 +95,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	@ExceptionHandler
+	ProblemDetail handle(IdempotencyKeyReusedException ex) {
+		return Problems.of(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused", "Idempotency key reused",
+				ex.getMessage());
+	}
+
+	@ExceptionHandler
 	ProblemDetail handle(OrderCreationNotPermittedException ex) {
 		return Problems.of(HttpStatus.FORBIDDEN, "forbidden", "Forbidden", ex.getMessage());
 	}
@@ -107,6 +117,14 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail handle(InvalidParameterException ex) {
 		return invalidParameter(ex.getMessage());
+	}
+
+	// Spring Security checks a header only when it is read. If a controller reads it, the exception for control
+	// characters arrives here.
+	@ExceptionHandler
+	ProblemDetail handle(RequestRejectedException ex) {
+		return Problems.of(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request",
+				"The request contains characters that are not allowed");
 	}
 
 	// Without this, the handler below would answer 500. Thrown again, they reach Spring Security's filter, which
@@ -130,7 +148,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return validationFailed(ex, toInvalidFields(ex.getFieldErrors()), headers, status, request);
 	}
 
-	// Spring throws this one instead when a path or query parameter of the same method has a constraint.
+	// Spring throws this one instead when a path or query parameter or a header of the same method has a constraint.
 	@Override
 	protected ResponseEntity<Object> handleHandlerMethodValidationException(HandlerMethodValidationException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
@@ -140,7 +158,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 				errors.addAll(toInvalidFields(bodyErrors.getFieldErrors()));
 			}
 			else {
-				String parameter = result.getMethodParameter().getParameterName();
+				String parameter = nameInRequest(result.getMethodParameter());
 				result.getResolvableErrors()
 					.forEach(error -> errors.add(new InvalidField(parameter, error.getDefaultMessage())));
 			}
@@ -189,6 +207,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 					.sorted(Comparator.comparing(InvalidField::field).thenComparing(InvalidField::message))
 					.toList());
 		return handleExceptionInternal(ex, problem, headers, status, request);
+	}
+
+	/** The caller knows a header by its own name, not by the name of the Java parameter. */
+	private static String nameInRequest(MethodParameter parameter) {
+		RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+		return header != null ? header.name() : parameter.getParameterName();
 	}
 
 	private static List<InvalidField> toInvalidFields(List<FieldError> errors) {

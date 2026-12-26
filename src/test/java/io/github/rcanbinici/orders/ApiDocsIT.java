@@ -72,6 +72,30 @@ class ApiDocsIT {
 		}
 	}
 
+	@Test
+	void describesTheIdempotencyKey() {
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.parameters[*].name")
+			.isEqualTo(List.of("Idempotency-Key"));
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.parameters[0]")
+			.asInstanceOf(InstanceOfAssertFactories.MAP)
+			.containsEntry("in", "header")
+			.containsEntry("required", false)
+			.extractingByKey("description", InstanceOfAssertFactories.STRING)
+			.contains("24 hours", "not a quoted string", "409");
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.parameters[0].schema.pattern")
+			.isEqualTo("^[!-~]{1,255}$");
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.responses['201'].headers['Idempotent-Replayed'].schema.type")
+			.isEqualTo("boolean");
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.responses['422'].description")
+			.asString()
+			.contains("Idempotency-Key");
+	}
+
 	/** The token is a parameter of the controller methods, but not of the API. */
 	@Test
 	void theCallerIsNotAParameter() {

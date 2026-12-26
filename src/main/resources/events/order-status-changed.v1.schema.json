@@ -1,0 +1,48 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "urn:olist-order-service:event:order-status-changed:v1",
+	"title": "OrderStatusChanged",
+	"description": "An order moved to its next status. Published to the topic orders.events with the order id as key.",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["eventId", "eventType", "schemaVersion", "occurredAt", "orderId", "orderVersion", "data"],
+	"properties": {
+		"eventId": {
+			"description": "Unique per event. An event can be delivered more than once; use this id to ignore repetitions.",
+			"type": "string",
+			"format": "uuid"
+		},
+		"eventType": { "const": "OrderStatusChanged" },
+		"schemaVersion": { "const": 1 },
+		"occurredAt": { "$ref": "#/$defs/timestamp" },
+		"orderId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+		"orderVersion": {
+			"description": "The version of the order after this change. Each change increases it by one.",
+			"type": "integer",
+			"minimum": 1
+		},
+		"data": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["previousStatus", "newStatus", "changedAt"],
+			"properties": {
+				"previousStatus": { "$ref": "#/$defs/status" },
+				"newStatus": { "$ref": "#/$defs/status" },
+				"changedAt": { "$ref": "#/$defs/timestamp" }
+			}
+		}
+	},
+	"$defs": {
+		"timestamp": {
+			"description": "ISO 8601 in UTC with up to microseconds, such as 2026-01-15T12:00:00.123456Z.",
+			"type": "string",
+			"format": "date-time",
+			"pattern": "Z$"
+		},
+		"status": {
+			"enum": [
+				"created", "approved", "invoiced", "processing", "shipped", "delivered", "canceled", "unavailable"
+			]
+		}
+	}
+}

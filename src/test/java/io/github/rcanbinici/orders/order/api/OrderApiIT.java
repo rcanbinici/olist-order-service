@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -20,6 +22,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
+import io.github.rcanbinici.orders.EventReader;
+import io.github.rcanbinici.orders.EventSchemas;
 import io.github.rcanbinici.orders.TestData;
 import io.github.rcanbinici.orders.TestcontainersConfiguration;
 import io.github.rcanbinici.orders.customer.domain.Customer;
@@ -33,10 +37,12 @@ import io.github.rcanbinici.orders.product.domain.Product;
 import io.github.rcanbinici.orders.product.domain.ProductRepository;
 import io.github.rcanbinici.orders.seller.domain.Seller;
 import io.github.rcanbinici.orders.seller.domain.SellerRepository;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -53,6 +59,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** The whole application over HTTP. Requests commit, so the test deletes its own data. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -100,6 +108,9 @@ class OrderApiIT {
 	@Autowired
 	private TransactionTemplate transaction;
 
+	@Autowired
+	private KafkaConnectionDetails kafka;
+
 	private RestTestClient client;
 
 	private Customer customer;
@@ -133,6 +144,7 @@ class OrderApiIT {
 		categories.deleteAll();
 		sellers.deleteAll();
 		customers.deleteAll();
+		jdbc.update("DELETE FROM outbox_event");
 	}
 
 	@Test
@@ -186,6 +198,34 @@ class OrderApiIT {
 			.jsonPath("$.content[0].total").isEqualTo(35.5);
 		assertTotal("status=created&customerId=" + customer.getId(), 0);
 		assertTotal("status=delivered&customerId=" + OrderIds.newId(), 0);
+	}
+
+	/** Nothing is called directly here: the scheduled relay publishes what the requests wrote. */
+	@Test
+	void consumersGetTheEventsOfAnOrderInOrder() {
+		URI location = createOrder();
+		changeStatus(location, "approved").expectStatus().isOk();
+		String orderId = idOf(location);
+
+		try (EventReader reader = new EventReader(kafka)) {
+			List<ConsumerRecord<String, String>> records = reader.awaitOrder(orderId, Duration.ofSeconds(20),
+					found -> found.size() >= 2);
+
+			assertThat(records).hasSize(2);
+			JsonNode created = assertEvent(records.get(0), orderId, "OrderCreated", 0);
+			assertThat(created.path("customerId").asString()).isEqualTo(customer.getId());
+			assertThat(created.path("status").asString()).isEqualTo("created");
+			assertThat(created.path("lines")).hasSize(2);
+			assertThat(created.path("lines").path(1).path("productId").asString())
+				.isEqualTo(twoProducts.get(1).getId());
+			assertThat(created.path("lines").path(1).path("price").asString()).isEqualTo("20.00");
+			assertThat(created.path("payments")).hasSize(2);
+			assertThat(created.path("paymentsTotal").asString()).isEqualTo("35.50");
+			JsonNode changed = assertEvent(records.get(1), orderId, "OrderStatusChanged", 1);
+			assertThat(changed.path("previousStatus").asString()).isEqualTo("created");
+			assertThat(changed.path("newStatus").asString()).isEqualTo("approved");
+			assertThat(changed.path("changedAt").asString()).isEqualTo(NOW);
+		}
 	}
 
 	@Test
@@ -373,6 +413,25 @@ class OrderApiIT {
 				.expectBody()
 				.jsonPath("$.type").isEqualTo(PROBLEM + "unauthorized");
 		}
+	}
+
+	/** Checks key, headers, schema and envelope, and returns the data. */
+	private static JsonNode assertEvent(ConsumerRecord<String, String> record, String orderId, String eventType,
+			long orderVersion) {
+		EventSchemas.assertValid(record.value());
+		JsonNode event = JsonMapper.shared().readTree(record.value());
+		assertThat(record.key()).isEqualTo(orderId);
+		assertThat(header(record, "eventId")).isEqualTo(event.path("eventId").asString());
+		assertThat(header(record, "eventType")).isEqualTo(eventType);
+		assertThat(event.path("eventType").asString()).isEqualTo(eventType);
+		assertThat(event.path("occurredAt").asString()).isEqualTo(NOW);
+		assertThat(event.path("orderId").asString()).isEqualTo(orderId);
+		assertThat(event.path("orderVersion").asLong()).isEqualTo(orderVersion);
+		return event.path("data");
+	}
+
+	private static String header(ConsumerRecord<String, String> record, String name) {
+		return new String(record.headers().lastHeader(name).value(), StandardCharsets.UTF_8);
 	}
 
 	private void assertListed(RestTestClient caller, String query, Order... expected) {

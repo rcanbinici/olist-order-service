@@ -6,8 +6,8 @@ publishing every change to Kafka through a transactional outbox.
 > Work in progress — see [docs/PLAN.md](docs/PLAN.md).
 
 ## Architecture
-Database schema (ER diagram), the Order aggregate, the import flow, the cache and the security rules are described in
-[docs/architecture.md](docs/architecture.md).
+Database schema (ER diagram), the Order aggregate, the import flow, the cache, the outbox and the security rules are
+described in [docs/architecture.md](docs/architecture.md).
 
 ## Results
 
@@ -80,10 +80,13 @@ curl http://localhost:8080/actuator/health
 Run all tests (Docker must be running): `./mvnw verify`
 
 ## Security
-`docker compose up -d` starts PostgreSQL, Redis and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
+`docker compose up -d` starts PostgreSQL, Redis, Kafka and a Keycloak at <http://localhost:8180>, which imports the realm `olist`
 from [keycloak/olist-realm.json](keycloak/olist-realm.json). The API accepts only access tokens of that realm. Which
 orders a user may see and change depends on their role; the rules are in
 [docs/architecture.md](docs/architecture.md#security).
+
+The realm also has the client `olist-replayer` for the [replayer](#replayer), with the role ADMIN and the secret
+`olist-replayer-dev-only`, **for local development only** as well.
 
 The realm has four demo users. **Their passwords are for local development only:**
 
@@ -149,6 +152,35 @@ curl -i http://localhost:8080/api/orders \
   }'
 ```
 
+If the response gets lost, for example in a timeout, the client cannot know whether the order exists. With the optional
+header `Idempotency-Key` it can repeat the request safely. The key is any value of 1 to 255 printable ASCII characters
+without spaces, such as a UUID, and belongs to the user who sends it. For 24 hours, the same request with the same key
+creates no second order: the answer is again 201 with the same `Location`, plus the header `Idempotent-Replayed: true`,
+and the body is the order as it is now, not a copy of the first response. A different request with the same key is
+answered with 422, and a request that fails does not use up its key. This follows the
+[IETF draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) with two differences: the key
+is a plain value and not a quoted string, so quotes would be part of the key; and a request that arrives while the first
+one is still running waits for its result instead of being answered with 409. Run this twice in the same shell; after
+`unset KEY`, it creates a new order:
+
+```bash
+KEY=${KEY:-$(openssl rand -hex 16)}
+curl -i http://localhost:8080/api/orders \
+  -H "Authorization: Bearer $(token customer2)" \
+  -H "Idempotency-Key: $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "customerId": "ff22e30958c13ffe219db7d711e8f564",
+    "lines": [{
+      "productId": "b98992ea80b467987a7fbb88e7f2076a",
+      "sellerId": "25be943a321c8938947bdaabca979a90",
+      "price": 145.00,
+      "freightValue": 21.46
+    }],
+    "payments": [{"type": "credit_card", "installments": 3, "amount": 166.46}]
+  }'
+```
+
 Get an order. An order the caller may not see is answered with 404, as if it did not exist:
 
 ```bash
@@ -173,6 +205,86 @@ curl http://localhost:8080/api/orders/<id>/status-changes \
   -d '{"status": "approved"}'
 ```
 
+## Events
+Every order that is created or changed through the API is published to the Kafka topic `orders.events`. The event is
+stored in the same transaction as the change and sent shortly after it, so the API also works while Kafka is down; see
+[docs/architecture.md](docs/architecture.md#events-and-the-outbox).
+
+| Event type | When | Data | Schema |
+|---|---|---|---|
+| `OrderCreated` | A new order, always `orderVersion` 0 | The complete order with lines, payments and totals | [order-created.v1](src/main/resources/events/order-created.v1.schema.json) |
+| `OrderStatusChanged` | A status change, `orderVersion` 1 or higher | Previous status, new status and time | [order-status-changed.v1](src/main/resources/events/order-status-changed.v1.schema.json) |
+
+The message key is the order id, so all events of one order are in the same partition. The value is JSON with the
+envelope `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `orderId`, `orderVersion` and the `data` of the event
+type; `eventId` and `eventType` are also message headers. Amounts are strings such as `"145.00"`, and times are UTC.
+
+What a consumer must handle:
+
+- **Repeated events.** Delivery is at least once. If the application crashes after sending a batch and before marking it
+  as published, the whole batch is sent again. A repeated older event can therefore arrive after a newer one, for example
+  with the versions 0, 1, 0, 1. Either remember each processed `eventId` and skip events that were already processed, or
+  ignore an event whose `orderVersion` is not higher than the last one processed for that order.
+- **Unknown orders.** The orders imported from the Olist data have no `OrderCreated` event, because the import loads
+  history and publishes nothing. When such an order changes later, its first event is an `OrderStatusChanged` with
+  `orderVersion` 1 or higher. A consumer that needs only new orders can ignore it; one that needs the whole order can get
+  it with `GET /api/orders/{id}`.
+- **Unknown fields.** Within a schema version, new optional fields can be added. Ignore fields you do not know instead
+  of rejecting the event; a breaking change gets a new `schemaVersion`.
+
+Watch the topic with the console consumer in the Kafka container (stop it with Ctrl+C):
+
+```bash
+docker compose exec kafka sh -c 'exec /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic orders.events --from-beginning \
+  --formatter-property print.key=true --formatter-property print.headers=true'
+```
+
+The application creates the topic when it starts. Settings are under `orders.outbox` in
+[application.yaml](src/main/resources/application.yaml); published events are deleted from the database after seven days.
+
+## Replayer
+The replayer in [replayer/](replayer) is a separate command line program that turns the Olist history into live
+traffic. It reads historical orders from the CSV files and sends them through the API as new orders, with the same
+customer, products, sellers, prices and payments, followed by their status changes. The service gives the new orders its
+own times; what stays from history is the order of the actions and the gaps between them, divided by the speed. Every
+action produces an [event](#events), and the events of one order arrive in lifecycle order.
+
+It needs the running Compose stack, the running application and the [imported data](#data):
+
+```bash
+./mvnw -f replayer/pom.xml verify
+export REPLAYER_CLIENT_SECRET=olist-replayer-dev-only
+java -jar replayer/target/olist-replayer.jar --from 2017-05-01 --limit 20
+```
+
+If Keycloak was started before the realm had this client, recreate it as described under [Security](#security).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--from`, `--to` | no limit | Purchase days to replay; `--to` is exclusive |
+| `--limit` | 500 | Number of orders, earliest purchases first, including those that are skipped |
+| `--speed` | 86400 | Seconds of history per real second; the default is one day per second |
+| `--max-rate` | 20 | Most requests per second. If this holds the replay back, it falls behind and catches up later |
+| `--workers` | 4 | Orders that are processed at the same time |
+
+`--help` lists all options. Every ten seconds a line shows the history time reached, the counts and the lag; a summary
+follows at the end. Orders that the API cannot accept are skipped and counted with the reason, for example orders without
+items or with payments that do not match their total.
+
+**Resuming.** The program writes every finished step to a journal in `replayer-state/`. If it stops, for example with
+Ctrl+C or because the service is down for more than a minute, continue the run with the id it printed at the start:
+
+```bash
+java -jar replayer/target/olist-replayer.jar --resume <run id>
+```
+
+No order is created twice, because every create has an `Idempotency-Key` that is the same in the resumed run. The
+service forgets these keys after 24 hours, so a run cannot be resumed more than 23 hours after its start.
+
+To watch the replay, start the console consumer from [Events](#events) in a second terminal, without `--from-beginning`
+to see only new events.
+
 ## Design decisions
 - [ADR-0001: Technology stack](docs/adr/0001-tech-stack.md)
 - [ADR-0002: Domain model](docs/adr/0002-domain-model.md)
@@ -180,6 +292,7 @@ curl http://localhost:8080/api/orders/<id>/status-changes \
 - [ADR-0004: API design](docs/adr/0004-api-design.md)
 - [ADR-0005: Security](docs/adr/0005-security.md)
 - [ADR-0006: Read performance](docs/adr/0006-read-performance.md)
+- [ADR-0007: Order events](docs/adr/0007-order-events.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),

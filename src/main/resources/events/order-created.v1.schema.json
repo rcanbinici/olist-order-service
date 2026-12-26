@@ -1,0 +1,98 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "urn:olist-order-service:event:order-created:v1",
+	"title": "OrderCreated",
+	"description": "A new order with its lines and payments. Published to the topic orders.events with the order id as key.",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["eventId", "eventType", "schemaVersion", "occurredAt", "orderId", "orderVersion", "data"],
+	"properties": {
+		"eventId": {
+			"description": "Unique per event. An event can be delivered more than once; use this id to ignore repetitions.",
+			"type": "string",
+			"format": "uuid"
+		},
+		"eventType": { "const": "OrderCreated" },
+		"schemaVersion": { "const": 1 },
+		"occurredAt": { "$ref": "#/$defs/timestamp" },
+		"orderId": { "$ref": "#/$defs/id" },
+		"orderVersion": {
+			"description": "The version of the order after this change. A new order has version 0.",
+			"const": 0
+		},
+		"data": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": [
+				"customerId", "status", "purchasedAt", "estimatedDeliveryAt", "deliveryAddress", "lines", "payments",
+				"itemsTotal", "freightTotal", "paymentsTotal"
+			],
+			"properties": {
+				"customerId": { "$ref": "#/$defs/id" },
+				"status": { "const": "created" },
+				"purchasedAt": { "$ref": "#/$defs/timestamp" },
+				"estimatedDeliveryAt": { "$ref": "#/$defs/nullableTimestamp" },
+				"deliveryAddress": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["zipCodePrefix", "city", "state"],
+					"properties": {
+						"zipCodePrefix": { "type": "string", "maxLength": 5 },
+						"city": { "type": "string", "maxLength": 100 },
+						"state": { "type": "string", "maxLength": 2 }
+					}
+				},
+				"lines": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/line" } },
+				"payments": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/payment" } },
+				"itemsTotal": { "$ref": "#/$defs/money" },
+				"freightTotal": { "$ref": "#/$defs/money" },
+				"paymentsTotal": { "$ref": "#/$defs/money" }
+			}
+		}
+	},
+	"$defs": {
+		"id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+		"timestamp": {
+			"description": "ISO 8601 in UTC with up to microseconds, such as 2026-01-15T12:00:00.123456Z.",
+			"type": "string",
+			"format": "date-time",
+			"pattern": "Z$"
+		},
+		"nullableTimestamp": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+		"money": {
+			"description": "Brazilian reais as a decimal string, so that no reader rounds it.",
+			"type": "string",
+			"pattern": "^[0-9]+\\.[0-9]{2}$"
+		},
+		"line": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": [
+				"lineNumber", "productId", "productCategory", "sellerId", "price", "freightValue", "shippingLimitAt"
+			],
+			"properties": {
+				"lineNumber": { "type": "integer", "minimum": 1 },
+				"productId": { "$ref": "#/$defs/id" },
+				"productCategory": {
+					"description": "The English name if there is one, else the Portuguese name, else null.",
+					"type": ["string", "null"]
+				},
+				"sellerId": { "$ref": "#/$defs/id" },
+				"price": { "$ref": "#/$defs/money" },
+				"freightValue": { "$ref": "#/$defs/money" },
+				"shippingLimitAt": { "$ref": "#/$defs/nullableTimestamp" }
+			}
+		},
+		"payment": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["sequence", "type", "installments", "amount"],
+			"properties": {
+				"sequence": { "type": "integer", "minimum": 1 },
+				"type": { "enum": ["credit_card", "boleto", "voucher", "debit_card"] },
+				"installments": { "type": "integer", "minimum": 1 },
+				"amount": { "$ref": "#/$defs/money" }
+			}
+		}
+	}
+}
