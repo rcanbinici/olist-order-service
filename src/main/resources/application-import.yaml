@@ -17,3 +17,6 @@ orders:
   outbox:
     relay:
       enabled: false
+  idempotency:
+    cleanup:
+      enabled: false           # the import creates no orders through the API, so there are no keys

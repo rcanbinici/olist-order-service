@@ -63,6 +63,11 @@ orders:
       delay: 500ms             # pause between two runs
       batch-size: 100
     retention: 7d              # published events are deleted after this time
+  idempotency:
+    retention: 24h             # after this time, a request with the same Idempotency-Key creates a new order
+    cleanup:
+      enabled: true            # false keeps expired keys in the table, but they are still ignored
+      delay: 1h                # pause between two runs
 
 springdoc:
   swagger-ui:

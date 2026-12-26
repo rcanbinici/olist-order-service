@@ -50,8 +50,10 @@ class OrderServiceAuthorizationTest {
 
 	private final SellerRepository sellers = mock();
 
+	private final IdempotentRequests idempotentRequests = mock();
+
 	private final OrderService service = new OrderService(orders, new OrderDetailReader(orders), customers, products,
-			sellers, mock(OrderEvents.class), Clock.systemUTC());
+			sellers, mock(OrderEvents.class), idempotentRequests, Clock.systemUTC());
 
 	private final Customer customer = TestData.customer();
 
@@ -193,6 +195,15 @@ class OrderServiceAuthorizationTest {
 			then(customers).shouldHaveNoInteractions();
 			then(orders).shouldHaveNoInteractions();
 		}
+	}
+
+	@Test
+	void aForbiddenCreateDoesNotTouchTheIdempotencyKey() {
+		CreateOrderCommand command = new CreateOrderCommand(customer.getId(), null, List.of(), List.of());
+
+		assertThat(statusOf(() -> service.create(actor(Caller.OTHER_CUSTOMER), command, "key"))).isEqualTo(403);
+
+		then(idempotentRequests).shouldHaveNoInteractions();
 	}
 
 	@Test

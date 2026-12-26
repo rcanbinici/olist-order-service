@@ -18,6 +18,8 @@ import java.util.Set;
 import io.github.rcanbinici.orders.order.application.Actor;
 import io.github.rcanbinici.orders.order.application.CreateOrderCommand;
 import io.github.rcanbinici.orders.order.application.DeliveryAddressRequiredException;
+import io.github.rcanbinici.orders.order.application.IdempotencyKeyReusedException;
+import io.github.rcanbinici.orders.order.application.OrderCreation;
 import io.github.rcanbinici.orders.order.application.OrderCreationNotPermittedException;
 import io.github.rcanbinici.orders.order.application.OrderDetail;
 import io.github.rcanbinici.orders.order.application.OrderFilter;
@@ -39,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -136,6 +139,77 @@ class OrderControllerTest {
 		ArgumentCaptor<CreateOrderCommand> command = ArgumentCaptor.captor();
 		then(orderService).should().create(eq(CUSTOMER), command.capture());
 		assertThat(command.getValue().deliveryAddress()).isNull();
+	}
+
+	/** Quotes have no special meaning, so they are part of the key. */
+	@ParameterizedTest
+	@MethodSource
+	void createPassesTheIdempotencyKeyOn(String key) {
+		given(orderService.create(any(), any(), any()))
+			.willReturn(new OrderCreation(detail(OrderStatus.CREATED), false));
+
+		MvcTestResult result = createWithKey(key);
+
+		assertThat(result).hasStatus(HttpStatus.CREATED)
+			.hasHeader("Location", "/api/orders/" + ORDER_ID)
+			.doesNotContainHeader("Idempotent-Replayed");
+		then(orderService).should().create(eq(CUSTOMER), any(), eq(key));
+	}
+
+	static List<String> createPassesTheIdempotencyKeyOn() {
+		return List.of("a", "!~", "\"quoted\"", "8e03978e-40d5-43e8-bc93-6894a57f9324", "k".repeat(255));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void createRejectsAnUnusableIdempotencyKey(String key) {
+		assertValidationFailed(createWithKey(key), "Idempotency-Key");
+		then(orderService).shouldHaveNoInteractions();
+	}
+
+	static List<String> createRejectsAnUnusableIdempotencyKey() {
+		return List.of("", " ", "two words", "tab\there", "\u00e9", "k".repeat(256));
+	}
+
+	/** Spring Security rejects these characters before the validation sees them. */
+	@ParameterizedTest
+	@ValueSource(strings = { "line\n", "\u007f", "\u0085" })
+	void createRejectsAnIdempotencyKeyWithControlCharacters(String key) {
+		assertProblem(createWithKey(key), HttpStatus.BAD_REQUEST, "malformed-request");
+		then(orderService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void createReportsAnUnusableKeyTogetherWithInvalidFields() {
+		MvcTestResult result = mvc.post()
+			.uri("/api/orders")
+			.with(customer())
+			.header("Idempotency-Key", "two words")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{}")
+			.exchange();
+
+		assertValidationFailed(result, "Idempotency-Key", "customerId", "lines", "payments");
+	}
+
+	@Test
+	void aRepeatedCreateIsMarkedAsReplayed() {
+		given(orderService.create(any(), any(), any()))
+			.willReturn(new OrderCreation(detail(OrderStatus.APPROVED), true));
+
+		MvcTestResult result = createWithKey("key");
+
+		assertThat(result).hasStatus(HttpStatus.CREATED)
+			.hasHeader("Location", "/api/orders/" + ORDER_ID)
+			.hasHeader("Idempotent-Replayed", "true");
+		assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("approved");
+	}
+
+	@Test
+	void createWithAKeyOfADifferentRequestReturns422() {
+		given(orderService.create(any(), any(), any())).willThrow(new IdempotencyKeyReusedException());
+
+		assertProblem(createWithKey("key"), HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused");
 	}
 
 	/** Each row replaces one part of a valid request and names the field that must be reported. */
@@ -531,6 +605,16 @@ class OrderControllerTest {
 		assertThat(list(query)).hasStatusOk();
 
 		then(orderService).should().list(eq(CUSTOMER), eq(filter), eq(pageable));
+	}
+
+	private MvcTestResult createWithKey(String key) {
+		return mvc.post()
+			.uri("/api/orders")
+			.with(customer())
+			.header("Idempotency-Key", key)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(VALID_ORDER)
+			.exchange();
 	}
 
 	private static RequestPostProcessor customer() {

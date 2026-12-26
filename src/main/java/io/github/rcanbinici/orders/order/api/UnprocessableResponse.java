@@ -15,7 +15,8 @@ import org.springframework.http.ProblemDetail;
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 @ApiResponse(responseCode = "422",
-		description = "Unknown customer, product or seller, no delivery address, or payments that do not match the lines",
+		description = "Unknown customer, product or seller, no delivery address, payments that do not match the lines, "
+				+ "or an Idempotency-Key that was already used for a different request",
 		content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 				schema = @Schema(implementation = ProblemDetail.class)))
 @interface UnprocessableResponse {

@@ -15,6 +15,10 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
@@ -60,6 +64,15 @@ public class SecurityConfiguration {
 			// add the token to every request, which another site cannot do.
 			.csrf(AbstractHttpConfigurer::disable)
 			.build();
+	}
+
+	/**
+	 * The service identifies a caller by the subject, so a token without one is invalid. Spring Boot adds this bean to
+	 * its own checks of issuer, expiry and audience.
+	 */
+	@Bean
+	OAuth2TokenValidator<Jwt> subjectValidator() {
+		return new JwtClaimValidator<String>(JwtClaimNames.SUB, StringUtils::hasText);
 	}
 
 	private static AuthorizationManager<RequestAuthorizationContext> roleWithItsClaim(String... roles) {
