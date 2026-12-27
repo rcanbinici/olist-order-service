@@ -34,6 +34,93 @@
       "panels": []
     },
     {
+      "id": 18,
+      "type": "state-timeline",
+      "title": "Where the service runs (both DOWN = stopped)",
+      "description": "Whether Prometheus reaches the application on the host and in the container. Only one of them can run at a time, so one is always DOWN.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 70,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "alignValue": "left",
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "up{job=~\"olist-order-service-.*\"}",
+          "legendFormat": "{{job}}",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
       "id": 2,
       "type": "timeseries",
       "title": "Requests per second by URI and status",
@@ -46,7 +133,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 1
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -104,7 +191,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 1
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -205,7 +292,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 1
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -259,7 +346,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 13
       },
       "panels": []
     },
@@ -276,7 +363,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -402,7 +489,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -572,7 +659,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 22
       },
       "panels": []
     },
@@ -589,7 +676,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 19
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -664,7 +751,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 19
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -738,7 +825,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 19
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -864,7 +951,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 19
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -949,7 +1036,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 31
       },
       "panels": []
     },
@@ -966,7 +1053,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 28
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -1066,7 +1153,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 28
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -1140,7 +1227,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 28
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -1241,7 +1328,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 28
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {

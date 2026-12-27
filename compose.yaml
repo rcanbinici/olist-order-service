@@ -1,4 +1,32 @@
 services:
+  # The service itself, only with "--profile app"; without it the application runs on the host. Both use port 8080, so only
+  # one of them can run at a time. It starts and works without Redis, Kafka and Keycloak, so it waits only for PostgreSQL.
+  app:
+    profiles: ['app']
+    build: .
+    image: 'ghcr.io/rcanbinici/olist-order-service:latest'
+    environment:
+      SPRING_DOCKER_COMPOSE_ENABLED: 'false'
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Tokens are fetched through localhost:8180, so that stays their issuer (issuer-uri in application.yaml). From this
+      # container the signing keys are only reachable under the service name.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/olist/protocol/openid-connect/certs
+      # The default 127.0.0.1 would be this container itself. Prometheus connects through the Compose network.
+      MANAGEMENT_ADDRESS: 0.0.0.0
+    mem_limit: 768m
+    # Spring waits up to 30 seconds for running requests. Docker's default of 10 seconds would kill them.
+    stop_grace_period: 40s
+    ports:
+      # Not 8081: metrics and health details stay inside the network.
+      - '127.0.0.1:8080:8080'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   postgres:
     image: 'postgres:17'
     environment:
@@ -65,10 +93,11 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
-      # Clients are sent to this address after the first contact, so it must work from the host.
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:29092,CONTROLLER://localhost:9093
+      # Clients are sent to these addresses after the first contact, so each must work from where the client runs:
+      # PLAINTEXT from the host, INTERNAL from the other containers.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       # The application declares its topics. A misspelled name must fail instead of creating a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
@@ -104,7 +133,7 @@ services:
     mem_limit: 256m
     ports:
       - '127.0.0.1:9090:9090'
-    # The application runs on the host. Docker Desktop knows this name by itself, Docker on Linux needs the entry.
+    # For the application on the host. Docker Desktop knows this name by itself, Docker on Linux needs the entry.
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     volumes:

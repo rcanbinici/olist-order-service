@@ -40,6 +40,12 @@ class MonitoringIT {
 
 	private static final Path DASHBOARD = Path.of("monitoring/grafana/dashboards/olist-order-service.json");
 
+	/**
+	 * Series that Prometheus itself creates for every target, so the service cannot export them. Add only such series here:
+	 * nothing checks that these exist.
+	 */
+	private static final Set<String> CREATED_BY_PROMETHEUS = Set.of("up");
+
 	private static final String TOKEN = "admin-token";
 
 	private static final String UNKNOWN_ORDER = "0123456789abcdef0123456789abcdef";
@@ -138,7 +144,9 @@ class MonitoringIT {
 	@Test
 	void everyMetricOfTheDashboardExists() throws IOException {
 		Set<String> used = metricsOfDashboard();
-		assertThat(used).hasSizeGreaterThan(10).contains("orders_outbox_unpublished", "jvm_gc_pause_seconds_sum");
+		assertThat(used).hasSizeGreaterThan(10).contains("orders_outbox_unpublished", "jvm_gc_pause_seconds_sum")
+			.containsAll(CREATED_BY_PROMETHEUS);
+		used.removeAll(CREATED_BY_PROMETHEUS);
 		readUnknownOrder(); // the metrics of requests appear with the first request
 		System.gc(); // and those of the garbage collector with the first collection
 

@@ -1,15 +1,17 @@
 global:
   scrape_interval: 15s
 
+# The application runs either on the host or as a container, because both use port 8080. So one of these two targets is
+# always DOWN; the application is stopped only when both are.
 scrape_configs:
-  - job_name: olist-order-service
+  # The application on the host, started by the IDE or Maven.
+  - job_name: olist-order-service-host
     metrics_path: /actuator/prometheus
     static_configs:
-      # The application on the host, started by the IDE or Maven.
       - targets: ['host.docker.internal:8081']
-    dns_sd_configs:
-      # The application as the Compose service "app". While there is no such service there is no target either, instead of
-      # one that is always down. Prometheus then logs every 30 seconds that it cannot resolve the name; ignore that.
-      - names: ['app']
-        type: A
-        port: 8081
+
+  # The application as the Compose service "app".
+  - job_name: olist-order-service-compose
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['app:8081']
