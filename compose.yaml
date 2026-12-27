@@ -1,4 +1,34 @@
 services:
+  # The service itself, only with "--profile app"; without it the application runs on the host. Both use port 8080, so only
+  # one of them can run at a time. It starts and works without Redis, Kafka and Keycloak, so it waits only for PostgreSQL.
+  app:
+    profiles: ['app']
+    build: .
+    image: 'ghcr.io/rcanbinici/olist-order-service:latest'
+    environment:
+      SPRING_DOCKER_COMPOSE_ENABLED: 'false'
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Tokens are fetched through localhost:8180, so that stays their issuer (issuer-uri in application.yaml). From this
+      # container the signing keys are only reachable under the service name.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/olist/protocol/openid-connect/certs
+      # The default 127.0.0.1 would be this container itself. Prometheus connects through the Compose network.
+      MANAGEMENT_ADDRESS: 0.0.0.0
+    mem_limit: 768m
+    # The JVM exits when it runs out of memory (see the Dockerfile), and this starts it again.
+    restart: unless-stopped
+    # Spring waits up to 30 seconds for running requests. Docker's default of 10 seconds would kill them.
+    stop_grace_period: 40s
+    ports:
+      # Not 8081: metrics and health details stay inside the network.
+      - '127.0.0.1:8080:8080'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   postgres:
     image: 'postgres:17'
     environment:
@@ -65,10 +95,11 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
-      # Clients are sent to this address after the first contact, so it must work from the host.
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:29092,CONTROLLER://localhost:9093
+      # Clients are sent to these addresses after the first contact, so each must work from where the client runs:
+      # PLAINTEXT from the host, INTERNAL from the other containers.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       # The application declares its topics. A misspelled name must fail instead of creating a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
@@ -85,13 +116,71 @@ services:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
       # A real request, because the port can be open before the broker answers. It starts a small JVM, so not too often.
-      test: ['CMD-SHELL', 'KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092']
+      # Without a broker the tool would retry for a minute; "timeout" ends it before Docker gives up on the check.
+      test: ['CMD-SHELL', 'KAFKA_HEAP_OPTS=-Xmx64m timeout 8 /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server localhost:9092']
       interval: 15s
       timeout: 10s
       retries: 10
       start_period: 60s
       start_interval: 3s
 
+  # Collects the metrics of the application every 15 seconds. Development only: no login, and a short history.
+  prometheus:
+    image: 'prom/prometheus:v3.17.0'
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=3d'
+    environment:
+      GOMEMLIMIT: 230MiB       # the garbage collector works harder before the container reaches its limit
+    mem_limit: 256m
+    ports:
+      - '127.0.0.1:9090:9090'
+    # For the application on the host. Docker Desktop knows this name by itself, Docker on Linux needs the entry.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:9090/-/ready']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    labels:
+      # The application starts without its monitoring, so Spring Boot must not wait for it.
+      org.springframework.boot.ignore: 'true'
+
+  # The data source and the dashboard come from the repository, so Grafana has no volume: changes made in the browser are
+  # lost with the container and must be exported into monitoring/grafana/dashboards.
+  grafana:
+    image: 'grafana/grafana:13.4.1'
+    environment:
+      # Without a password Grafana would use admin/admin, so a missing one stops Compose instead.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USERNAME:?set it in .env, see .env.example}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env, see .env.example}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      # The dashboard needs no plugins, and downloading the default ones slows down the start.
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+      GOMEMLIMIT: 460MiB
+    mem_limit: 512m
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:3000/api/health']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    labels:
+      org.springframework.boot.ignore: 'true'
+
 volumes:
   postgres-data:
   kafka-data:
+  prometheus-data:

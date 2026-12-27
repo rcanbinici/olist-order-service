@@ -32,6 +32,7 @@ import io.github.rcanbinici.orders.product.domain.Product;
 import io.github.rcanbinici.orders.product.domain.ProductRepository;
 import io.github.rcanbinici.orders.seller.domain.Seller;
 import io.github.rcanbinici.orders.seller.domain.SellerRepository;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
@@ -72,6 +73,9 @@ class OutboxIT {
 
 	@Autowired
 	private OutboxCleanup cleanup;
+
+	@Autowired
+	private OutboxBacklog backlog;
 
 	@MockitoSpyBean
 	private OutboxRepository outbox;
@@ -163,6 +167,8 @@ class OutboxIT {
 	@Test
 	void aChangeThatFailsAfterTheOutboxWriteLeavesNoEvent() {
 		String orderId = createOrder();
+		Counter approvals = meters.get("orders.status.changes").tag("status", "approved").counter();
+		double approvalsBefore = approvals.count();
 
 		assertThatIllegalStateException().isThrownBy(() -> transaction.executeWithoutResult(status -> {
 			orderService.changeStatus(ADMIN, orderId, OrderStatus.APPROVED);
@@ -170,6 +176,7 @@ class OutboxIT {
 			throw new IllegalStateException("after the outbox write");
 		}));
 
+		assertThat(approvals.count()).as("a change that is rolled back is not counted").isEqualTo(approvalsBefore);
 		assertThat(storedPayloads(orderId)).hasSize(1);
 		assertThat(orders.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.CREATED);
 	}
@@ -212,10 +219,10 @@ class OutboxIT {
 
 		// Spring translates exceptions of a repository, so only the message is the original one.
 		assertThatException().isThrownBy(relay::publishBatch).withMessage("crash");
-		assertThat(outbox.countUnpublished()).isEqualTo(3);
+		assertThat(outbox.findBacklog().events()).isEqualTo(3);
 		assertThat(relay.publishBatch()).isTrue();
 
-		assertThat(outbox.countUnpublished()).isZero();
+		assertThat(outbox.findBacklog().events()).isZero();
 		for (String orderId : List.of(first, second)) {
 			List<String> stored = storedPayloads(orderId);
 			List<String> received = published(orderId).stream().map(ConsumerRecord::value).toList();
@@ -235,7 +242,7 @@ class OutboxIT {
 			assertThat(CompletableFuture.supplyAsync(relay::publishBatch).join()).isTrue();
 		});
 
-		assertThat(outbox.countUnpublished()).isEqualTo(1);
+		assertThat(outbox.findBacklog().events()).isEqualTo(1);
 		assertThat(published(orderId)).isEmpty();
 		relay.publishBatch();
 		assertThat(published(orderId)).hasSize(1);
@@ -275,7 +282,22 @@ class OutboxIT {
 		relay.publishBatch();
 
 		assertThat(published(slow)).hasSize(2);
-		assertThat(outbox.countUnpublished()).isZero();
+		assertThat(outbox.findBacklog().events()).isZero();
+	}
+
+	@Test
+	void theBacklogHasTheOldestUnpublishedEvent() {
+		assertThat(outbox.findBacklog()).isEqualTo(new OutboxRepository.Backlog(0, null));
+		Instant published = Instant.parse("2026-01-15T10:00:00Z");
+		insertEvents(1, "published", published);
+		insertEvents(2, "unpublished", null);
+		jdbc.update("UPDATE outbox_event SET created_at = '2026-01-15T09:00:00Z' WHERE aggregate_id = 'published'");
+		jdbc.update("UPDATE outbox_event SET created_at = '2026-01-15T11:00:00.123456Z' WHERE aggregate_id = 'unpublished'");
+		insertEvents(1, "newer", null);
+		jdbc.update("UPDATE outbox_event SET created_at = '2026-01-15T12:00:00Z' WHERE aggregate_id = 'newer'");
+
+		assertThat(outbox.findBacklog())
+			.isEqualTo(new OutboxRepository.Backlog(3, Instant.parse("2026-01-15T11:00:00.123456Z")));
 	}
 
 	@Test
@@ -308,6 +330,7 @@ class OutboxIT {
 	}
 
 	private double unpublishedGauge() {
+		backlog.refresh();
 		return meters.get("orders.outbox.unpublished").gauge().value();
 	}
 

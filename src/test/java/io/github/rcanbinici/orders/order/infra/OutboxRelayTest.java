@@ -21,6 +21,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,9 +39,11 @@ class OutboxRelayTest {
 
 	private final KafkaTemplate<String, String> kafka = mock();
 
+	private final MeterRegistry meters = new SimpleMeterRegistry();
+
 	private final OutboxRelay relay = new OutboxRelay(outbox, kafka,
 			new OutboxProperties(new OutboxProperties.Relay(true, Duration.ofMillis(500), 100), Duration.ofDays(7)),
-			Clock.fixed(NOW, ZoneOffset.UTC));
+			new OutboxMetrics(meters), Clock.fixed(NOW, ZoneOffset.UTC));
 
 	private final List<String> sent = new ArrayList<>();
 
@@ -64,6 +68,7 @@ class OutboxRelayTest {
 
 		assertThat(sent).containsExactly("1", "2", "3");
 		then(outbox).should().markPublished(List.of(1L, 2L, 3L), NOW);
+		assertCounted(3, 0, "published");
 	}
 
 	@Test
@@ -75,6 +80,7 @@ class OutboxRelayTest {
 
 		assertThat(sent).containsExactly("1", "2", "3");
 		then(outbox).should().markPublished(List.of(1L), NOW);
+		assertCounted(1, 1, "failed");
 	}
 
 	@Test
@@ -99,6 +105,7 @@ class OutboxRelayTest {
 
 		then(kafka).should(times(2)).send(anyRecord());
 		then(outbox).should().markPublished(List.of(1L), NOW);
+		assertCounted(1, 1, "failed");
 	}
 
 	@Test
@@ -110,6 +117,30 @@ class OutboxRelayTest {
 		then(outbox).should().tryLockForRelay();
 		then(outbox).shouldHaveNoMoreInteractions();
 		then(kafka).shouldHaveNoInteractions();
+		assertCounted(0, 0, null);
+	}
+
+	@Test
+	void aRunWithoutEventsIsTimedSeparately() {
+		stored();
+
+		assertThat(relay.publishBatch()).isTrue();
+
+		assertCounted(0, 0, "empty");
+	}
+
+	/** Checks every counter of the relay. At most one run was timed, with this outcome. */
+	private void assertCounted(int published, int failed, String outcome) {
+		assertThat(meters.get("orders.outbox.published").counter().count()).isEqualTo(published);
+		assertThat(failures("send")).isEqualTo(failed);
+		assertThat(failures("topic")).isZero();
+		assertThat(meters.get("orders.outbox.relay.run").timers()).hasSize(3)
+			.allSatisfy(timer -> assertThat(timer.count())
+				.isEqualTo(timer.getId().getTag("outcome").equals(outcome) ? 1 : 0));
+	}
+
+	private double failures(String stage) {
+		return meters.get("orders.outbox.publish.failures").tag("stage", stage).counter().count();
 	}
 
 	private void stored(OutboxEvent... events) {

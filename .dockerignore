@@ -1,0 +1,8 @@
+# Only what the build needs is sent to Docker. A new file, for example one with secrets, stays out until it is added here.
+*
+!.mvn/
+!mvnw
+!pom.xml
+!src/
+# The image is built without tests; CI runs them before.
+src/test/

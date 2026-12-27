@@ -1,0 +1,7 @@
+# Settings for production: SPRING_PROFILES_ACTIVE=prod
+springdoc:
+  # The description of the API and the page to try it out are for development.
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

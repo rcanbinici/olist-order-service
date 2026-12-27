@@ -48,6 +48,13 @@ spring:
         linger.ms: 5
         request.timeout.ms: 5000
         delivery.timeout.ms: 10000
+  cache:
+    redis:
+      enable-statistics: true  # hits, misses and puts are not counted by default
+  task:
+    scheduling:
+      pool:
+        size: 2                # with one thread, a relay that waits for Kafka would delay the outbox metrics
   flyway:
     enabled: true
   batch:
@@ -76,10 +83,33 @@ springdoc:
       use-pkce-with-authorization-code-grant: true
 
 management:
+  server:
+    # Its own port, so that metrics and health details are never published together with the API. They need no token,
+    # so by default only this machine can connect.
+    port: ${MANAGEMENT_PORT:8081}
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}
   health:
     redis:
       enabled: false           # the service works without its cache, so Redis must not make it unhealthy
+  endpoint:
+    health:
+      show-details: always     # only on the management port; the probes below show nothing but the status
+      probes:
+        enabled: true
+        add-additional-paths: true # /livez and /readyz on the main port, where a load balancer sends its requests
+      group:
+        readiness:
+          # Not Redis, because the service works without its cache. Not Kafka, because the outbox keeps the events while
+          # it is down: orders are still accepted, and taking the service out of rotation would only make things worse.
+          include: readinessState, db
+          show-details: never  # /readyz is public and would otherwise inherit the setting above
   endpoints:
     web:
       exposure:
-        include: health, info
+        include: health, info, prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true # buckets, from which Prometheus can compute percentiles

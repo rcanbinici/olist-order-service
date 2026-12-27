@@ -150,4 +150,8 @@ requirements:
   change in the service until a 409.
 - **Open for M8:** filter-chain firewall rejections (a malformed URL or `Authorization` header) still give 500 and need
   a `RequestRejectedHandler` bean; Tomcat answers ASCII control characters in headers with an HTML 400, not a problem
-  document; the outbox gauge belongs on the dashboard.
+  document; the outbox gauge belongs on the dashboard. **Resolved in M8:** the firewall rejections in fact gave 401,
+  not 500: Spring Security's default handler forwards them to `/error`, which the filter chain denies. A
+  `RequestRejectedHandler` bean now answers them with 400 `malformed-request` on both ports and counts them in
+  `http.server.requests`. Tomcat's HTML 400 stays, documented as a known limit in
+  [Malformed requests](../architecture.md#malformed-requests). The outbox gauge is on the dashboard.

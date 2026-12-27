@@ -1,5 +1,47 @@
 # Architecture
 
+## Components
+
+```mermaid
+flowchart LR
+    clients["API clients<br/>(Swagger UI, curl)"]
+    replayer["Replayer<br/>(Olist history)"]
+    keycloak["Keycloak"]
+    subgraph service ["Order service"]
+        api["REST API<br/>port 8080"]
+        application["Application"]
+        domain["Domain"]
+        relay["Outbox relay"]
+        management["Health and metrics<br/>port 8081"]
+        api --> application --> domain
+    end
+    postgres[("PostgreSQL<br/>orders, outbox,<br/>idempotency keys")]
+    redis[("Redis<br/>order detail cache")]
+    kafka[["Kafka topic<br/>orders.events"]]
+    consumers["Later consumers"]
+    prometheus["Prometheus"]
+    grafana["Grafana"]
+
+    clients -- "requests with a token" --> api
+    replayer -- "requests with a token" --> api
+    clients -. "get a token" .-> keycloak
+    replayer -. "get a token" .-> keycloak
+    api -. "get the signing keys" .-> keycloak
+    application -- "orders and events,<br/>one transaction" --> postgres
+    application -- "cache order details" --> redis
+    relay -- "read unpublished events" --> postgres
+    relay -- "publish" --> kafka
+    kafka -.-> consumers
+    prometheus -- "scrape" --> management
+    grafana -- "query" --> prometheus
+    style consumers stroke-dasharray: 5 5
+```
+
+The REST API, the application layer, the domain and the outbox relay are one Spring Boot process. The domain does no
+input or output itself: the application layer loads and saves orders through repositories. The service works without
+Redis and Kafka, and needs Keycloak only for signing keys it does not have yet. Dashed arrows are the traffic for tokens
+and keys, and the consumers that come in later projects.
+
 ## Database schema
 
 ```mermaid
@@ -222,11 +264,38 @@ sequenceDiagram
   repeated, so consumers can see the versions 0, 1, 0, 1; the [README](../README.md#events) says how to handle that.
 - **No "last published id".** Ids are assigned at the insert, but transactions commit in any order. An event with a lower
   id can appear after one with a higher id, so the relay always looks for rows without `published_at`.
-- **Kafka is down.** The outbox grows and the relay retries. The gauge `orders.outbox.unpublished` counts the waiting
-  events.
+- **Kafka is down.** The outbox grows and the relay retries. The gauges `orders.outbox.unpublished` and
+  `orders.outbox.oldest.age` show how many events wait and for how long. They are refreshed every ten seconds, not by the
+  scrape, so the metrics stay available when the database does not answer.
 - **Cleanup.** Once an hour, events that were published more than seven days ago are deleted.
 
 The bulk import writes no events, because it loads history.
+
+## Metrics
+
+Prometheus reads the metrics from the management port; the [README](../README.md#monitoring) describes the ports and the
+dashboard. Known limits:
+
+- **The outbox gauges notice an outage late.** When the database stops answering, they can keep their last value for up
+  to about 40 seconds: the refresh first waits for a connection (Hikari's connection timeout) and only then reports NaN.
+- **A query that hangs has no limit.** If the connection hangs in the middle of a query, no timeout ends it, because the
+  `socketTimeout` of pgjdbc is off; the query timeout only asks the server to cancel. Scrapes are not affected, because
+  they never read the database, but the outbox gauges stay at their last value. A `socketTimeout` would close the gap,
+  but it applies to every query, including the import and long migrations, so it is left to production tuning.
+- **The first requests are missing from rates.** An HTTP series appears with its first request, and Prometheus sees an
+  increase only between two values, so `rate()` panels miss that first step. The service's own counters are registered
+  at 0 when it starts and do not have this problem.
+
+## Malformed requests
+
+Errors are problem details (`application/problem+json`), also when Spring Security's firewall rejects a request before it
+reaches a controller, for example because of `//`, `/./` or `;` in the path. Known limit:
+
+- **Tomcat answers some requests itself, with a short HTML page.** It rejects what it cannot parse before any code of the
+  service sees it: control characters in the request line or a header; characters that must be encoded, such as `<`, `"`,
+  `{`, `\` or non-ASCII ones, in the path or query; an invalid escape such as `%zz`; and the encoded characters `%2F`,
+  `%5C` and `%00` in the path. The status is 400, and the page names neither the Tomcat version nor the reason. This
+  is the same on both ports. Normal clients do not send such requests, so there is no workaround.
 
 ## Security
 

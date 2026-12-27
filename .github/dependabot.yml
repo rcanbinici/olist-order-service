@@ -1,0 +1,63 @@
+# One pull request per ecosystem and week. A new release must be a week old first, so that a broken or compromised one can
+# be noticed and withdrawn. A new major version of a library or base image, for example of Spring Boot or Java, is a
+# milestone of its own and is ignored here. Actions also get major versions: these often only follow the runtime that
+# GitHub supports, and change little else.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/Istanbul
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(deps)
+    groups:
+      github-actions:
+        patterns: ['*']
+
+  # The service and the replayer are separate projects.
+  - package-ecosystem: maven
+    directories:
+      - /
+      - /replayer
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/Istanbul
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(deps)
+    groups:
+      maven:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  # The base images in the Dockerfile, including their digests.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/Istanbul
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build(deps)
+    groups:
+      docker:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']

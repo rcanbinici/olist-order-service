@@ -55,6 +55,51 @@ class ApiDocsIT {
 	}
 
 	@Test
+	void everyDocumentedErrorHasExamples() {
+		assertExamples("['/api/orders'].post", "400", "validation-failed", "malformed-request");
+		assertExamples("['/api/orders'].post", "401", "unauthorized");
+		assertExamples("['/api/orders'].post", "403", "forbidden");
+		assertExamples("['/api/orders'].post", "422", "unknown-reference", "payment-total-mismatch",
+				"delivery-address-required", "idempotency-key-reused");
+		assertExamples("['/api/orders'].get", "400", "validation-failed", "invalid-parameter");
+		assertExamples("['/api/orders'].get", "401", "unauthorized");
+		assertExamples("['/api/orders'].get", "403", "forbidden");
+		assertExamples("['/api/orders/{id}'].get", "400", "validation-failed");
+		assertExamples("['/api/orders/{id}'].get", "401", "unauthorized");
+		assertExamples("['/api/orders/{id}'].get", "403", "forbidden");
+		assertExamples("['/api/orders/{id}'].get", "404", "order-not-found");
+		assertExamples("['/api/orders/{id}/status-changes'].post", "400", "validation-failed", "malformed-request");
+		assertExamples("['/api/orders/{id}/status-changes'].post", "401", "unauthorized");
+		assertExamples("['/api/orders/{id}/status-changes'].post", "403", "status-change-not-permitted", "forbidden");
+		assertExamples("['/api/orders/{id}/status-changes'].post", "404", "order-not-found");
+		assertExamples("['/api/orders/{id}/status-changes'].post", "409", "illegal-status-transition",
+				"concurrent-modification");
+	}
+
+	/** Whole examples, to see that they look like the real answers: with their extra fields and nothing else. */
+	@Test
+	void examplesLookLikeTheRealErrors() {
+		assertThat(docs).bodyJson()
+			.extractingPath(
+					"$.paths['/api/orders/{id}/status-changes'].post.responses['409'].content['application/problem+json']"
+							+ ".examples['illegal-status-transition'].value")
+			.isEqualTo(Map.of("type", "urn:olist-order-service:problem:illegal-status-transition", "title",
+					"Illegal status transition", "status", 409, "detail",
+					"An order in status 'approved' cannot change to 'shipped'", "currentStatus", "approved",
+					"requestedStatus", "shipped", "allowedStatuses", List.of("invoiced", "canceled", "unavailable")));
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].post.responses['400'].content['application/problem+json']"
+					+ ".examples['validation-failed'].value.errors")
+			.isEqualTo(List.of(
+					Map.of("field", "lines[0].productId", "message", "must be 32 lowercase hexadecimal characters")));
+		assertThat(docs).bodyJson()
+			.extractingPath("$.paths['/api/orders'].get.responses['401'].content['application/problem+json']"
+					+ ".examples['unauthorized'].value")
+			.isEqualTo(Map.of("type", "urn:olist-order-service:problem:unauthorized", "title", "Unauthorized", "status",
+					401, "detail", "The request needs a valid bearer token."));
+	}
+
+	@Test
 	void everyOperationNeedsATokenFromKeycloak() {
 		assertThat(docs).bodyJson().extractingPath("$.components.securitySchemes.keycloak").asInstanceOf(
 				InstanceOfAssertFactories.MAP).containsEntry("type", "oauth2");
@@ -141,6 +186,23 @@ class ApiDocsIT {
 			.extractingPath("$.paths" + operation + ".responses")
 			.asInstanceOf(InstanceOfAssertFactories.MAP)
 			.containsOnlyKeys((Object[]) statusCodes);
+	}
+
+	private void assertExamples(String operation, String statusCode, String... names) {
+		String examples = "$.paths" + operation + ".responses['" + statusCode
+				+ "'].content['application/problem+json'].examples";
+		assertThat(docs).bodyJson()
+			.extractingPath(examples)
+			.asInstanceOf(InstanceOfAssertFactories.MAP)
+			.containsOnlyKeys((Object[]) names);
+		for (String name : names) {
+			assertThat(docs).bodyJson()
+				.extractingPath(examples + "['" + name + "'].value")
+				.asInstanceOf(InstanceOfAssertFactories.MAP)
+				.containsEntry("type", "urn:olist-order-service:problem:" + name)
+				.containsEntry("status", Integer.valueOf(statusCode))
+				.containsKeys("title", "detail");
+		}
 	}
 
 	private void assertEnum(String path, List<String> values) {

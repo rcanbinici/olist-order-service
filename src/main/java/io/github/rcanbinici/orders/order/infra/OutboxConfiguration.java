@@ -1,7 +1,5 @@
 package io.github.rcanbinici.orders.order.infra;
 
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.binder.MeterBinder;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -26,13 +24,6 @@ class OutboxConfiguration {
 	ProducerListener<Object, Object> silentProducerListener() {
 		return new ProducerListener<>() {
 		};
-	}
-
-	@Bean
-	MeterBinder unpublishedEvents(OutboxRepository outbox) {
-		return registry -> Gauge.builder("orders.outbox.unpublished", outbox, OutboxRepository::countUnpublished)
-			.description("Events in the outbox that are not published yet")
-			.register(registry);
 	}
 
 }

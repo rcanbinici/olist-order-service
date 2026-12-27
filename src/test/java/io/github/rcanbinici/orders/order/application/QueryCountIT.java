@@ -69,6 +69,10 @@ class QueryCountIT {
 	@MockitoBean
 	private IdempotentRequests idempotentRequests;
 
+	/** Needed to create the service; only creating and changing orders counts something. */
+	@MockitoBean
+	private OrderMetrics metrics;
+
 	private Customer customer;
 
 	private Seller seller;

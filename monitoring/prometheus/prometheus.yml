@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 15s
+
+# The application runs either on the host or as a container, because both use port 8080. So one of these two targets is
+# always DOWN; the application is stopped only when both are.
+scrape_configs:
+  # The application on the host, started by the IDE or Maven.
+  - job_name: olist-order-service-host
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['host.docker.internal:8081']
+
+  # The application as the Compose service "app".
+  - job_name: olist-order-service-compose
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['app:8081']

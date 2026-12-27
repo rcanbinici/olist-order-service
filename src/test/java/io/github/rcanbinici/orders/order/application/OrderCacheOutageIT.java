@@ -14,6 +14,8 @@ import io.github.rcanbinici.orders.order.domain.OrderRepository;
 import io.github.rcanbinici.orders.order.domain.OrderStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
@@ -39,6 +41,9 @@ class OrderCacheOutageIT {
 	@Autowired
 	private GenericContainer<?> redisContainer;
 
+	@Autowired
+	private HealthEndpoint health;
+
 	@Test
 	void ordersAreReadAndChangedWithoutRedis() {
 		Order order = orders.save(TestData.order(customers.save(TestData.customer())));
@@ -49,6 +54,7 @@ class OrderCacheOutageIT {
 		assertThat(orderService.get(ADMIN, order.getId()).status()).isEqualTo(OrderStatus.CREATED);
 		assertThat(orderService.changeStatus(ADMIN, order.getId(), OrderStatus.APPROVED).status())
 			.isEqualTo(OrderStatus.APPROVED);
+		assertThat(health.healthForPath("readiness").getStatus()).isEqualTo(Status.UP);
 
 		// Once the lost connection is noticed, requests no longer wait for Redis.
 		Instant start = Instant.now();

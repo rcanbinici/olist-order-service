@@ -29,14 +29,18 @@ class OutboxSchedule implements SchedulingConfigurer {
 
 	private final OutboxProperties properties;
 
+	private final OutboxMetrics metrics;
+
 	// Only the scheduler uses it, and the runs of one task never overlap.
 	private volatile boolean topicMayBeMissing;
 
-	OutboxSchedule(OutboxRelay relay, OutboxCleanup cleanup, KafkaAdmin kafkaAdmin, OutboxProperties properties) {
+	OutboxSchedule(OutboxRelay relay, OutboxCleanup cleanup, KafkaAdmin kafkaAdmin, OutboxProperties properties,
+			OutboxMetrics metrics) {
 		this.relay = relay;
 		this.cleanup = cleanup;
 		this.kafkaAdmin = kafkaAdmin;
 		this.properties = properties;
+		this.metrics = metrics;
 	}
 
 	@Override
@@ -51,6 +55,8 @@ class OutboxSchedule implements SchedulingConfigurer {
 	 */
 	private void publish() {
 		if (topicMayBeMissing && !topicExists()) {
+			// During an outage only the first run gets as far as sending, so without this the failures would seem to stop.
+			metrics.topicCheckFailed();
 			return;
 		}
 		topicMayBeMissing = !relay.publishBatch();
