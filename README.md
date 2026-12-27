@@ -77,6 +77,15 @@ docker compose up -d
 curl http://localhost:8080/readyz
 ```
 
+Or run the service as a container too, which needs only Docker:
+
+```bash
+docker compose --profile app up -d --build
+```
+
+Port 8080 is taken by either the application on the host or the container, not both: stop one before starting the other,
+the container with `docker compose stop app`. See [Container image](#container-image).
+
 Run all tests (Docker must be running): `./mvnw verify`
 
 ## Security
@@ -285,6 +294,38 @@ service forgets these keys after 24 hours, so a run cannot be resumed more than 
 To watch the replay, start the console consumer from [Events](#events) in a second terminal, without `--from-beginning`
 to see only new events.
 
+## Container image
+CI publishes the service as `ghcr.io/rcanbinici/olist-order-service` for amd64 and arm64, with the tags `latest` and the
+full commit SHA. To use that image instead of building one:
+
+```bash
+docker compose pull app
+docker compose --profile app up -d
+```
+
+The pull works once the GHCR package is public. Until then, or without a login, build the image locally with
+`docker compose --profile app up -d --build`.
+
+- **Content.** A Java 25 runtime (Eclipse Temurin) on Ubuntu 26.04 and the application, without Maven, JDK or sources.
+  The [Dockerfile](Dockerfile) builds the jar in a first stage and copies only the result.
+- **Layers.** The jar is unpacked into dependencies, Spring Boot loader, snapshot dependencies and application, in this
+  order. A code change rebuilds and transfers only the last layer, which is small.
+- **User.** The process runs as UID 10001 without a login shell. The files belong to root, so it cannot change them.
+- **Memory.** The heap may use 75% of the memory limit of the container, which is 768 MB in `compose.yaml`. More JVM
+  options can be passed in the environment variable `JAVA_TOOL_OPTIONS`.
+- **Health check.** Docker asks `/livez`, which does not depend on the database: a restart would not repair that.
+- **Shutdown.** `docker stop` lets running requests finish. Compose waits 40 seconds before it kills the process, longer
+  than the 30 seconds that Spring Boot allows them.
+
+Two jobs in [ci.yml](.github/workflows/ci.yml) run after the tests. `image-scan` builds the amd64 image and scans it with
+[Trivy](https://trivy.dev); a critical vulnerability that already has a fix fails the job. On `main`, `image-push` then
+builds both architectures and pushes them. Only this second job may write packages. The arm64 image contains the same jar
+but is not scanned itself.
+
+In the Compose network the container reaches Kafka at `kafka:29092`, a second listener next to `localhost:9092` for the
+host, and gets Keycloak's signing keys from `keycloak:8080`. Tokens still come from <http://localhost:8180>, so all
+examples in this README work the same way.
+
 ## Monitoring
 Prometheus collects the metrics of the application, and Grafana shows them in the dashboard "Olist order service":
 
@@ -293,8 +334,13 @@ docker compose up -d --wait prometheus grafana
 ```
 
 Open <http://localhost:3000/d/olist-order-service> and log in with `GRAFANA_ADMIN_USERNAME` and `GRAFANA_ADMIN_PASSWORD`
-from `.env`. Whether Prometheus reaches the application is shown at <http://localhost:9090/targets>. The dashboard is a
-file in [monitoring/grafana/dashboards](monitoring/grafana/dashboards), so changes made in the browser are not kept.
+from `.env`. The dashboard is a file in [monitoring/grafana/dashboards](monitoring/grafana/dashboards), so changes made in
+the browser are not kept. With Docker Desktop on Windows, Grafana does not notice when the file changes, so run
+`docker compose restart grafana` after editing it or switching branches.
+
+Prometheus has two jobs, `olist-order-service-host` for the application on the host and `olist-order-service-compose` for
+the container. Only one of them can run, so the other is always `DOWN`, in the first panel of the dashboard and at
+<http://localhost:9090/targets>. If both are `DOWN`, the application is stopped.
 
 **Ports.** Health details and metrics are on a management port of their own, 8081. They need no token, so Prometheus
 scrapes without credentials. The port is therefore meant to stay internal while the API is public, and by default it
@@ -308,9 +354,11 @@ not part of `/readyz`, because the service works without them.
 | <http://localhost:8081/actuator/health> | Health with details |
 | <http://localhost:8081/actuator/prometheus> | All metrics |
 
+The container does not publish port 8081, so there the last two addresses work only inside the Compose network.
+
 `MANAGEMENT_PORT` and `MANAGEMENT_ADDRESS` change the port and the address. With Docker Desktop, Prometheus reaches the
-application although it listens only on 127.0.0.1. With Docker on Linux it does not: start the application with
-`MANAGEMENT_ADDRESS=0.0.0.0` there, and keep the port closed to other machines.
+application on the host although it listens only on 127.0.0.1. With Docker on Linux it does not: start the application
+with `MANAGEMENT_ADDRESS=0.0.0.0` there, and keep the port closed to other machines.
 
 **During a [replay](#replayer)** these panels matter most:
 
