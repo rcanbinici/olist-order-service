@@ -129,7 +129,14 @@ Keycloak imports the realm only when it does not exist yet. After changing the r
 credentials from `.env`.
 
 ## API
-Swagger UI runs at <http://localhost:8080/swagger-ui.html>; the OpenAPI document is at `/v3/api-docs`.
+Swagger UI runs at <http://localhost:8080/swagger-ui.html>; the OpenAPI document is at `/v3/api-docs`. Both are for
+development: with the profile `prod` they do not exist and answer 404. To start with it on the host:
+
+```bash
+SPRING_PROFILES_ACTIVE=prod ./mvnw spring-boot:run
+```
+
+The Compose service `app` is part of the development stack and keeps the default profile.
 
 | Method and path | Purpose | Success | Errors |
 |---|---|---|---|
@@ -138,7 +145,8 @@ Swagger UI runs at <http://localhost:8080/swagger-ui.html>; the OpenAPI document
 | `GET /api/orders` | List orders by status, customer and purchase time | 200 | 400, 401, 403 |
 | `POST /api/orders/{id}/status-changes` | Move an order to its [next status](docs/architecture.md#order-lifecycle) | 200 | 400, 401, 403, 404, 409 |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`).
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`), except for
+some malformed requests that Tomcat itself answers with a [plain HTML 400](docs/architecture.md#malformed-requests).
 The examples use ids from the Olist dataset, so import it first (see [Data](#data)), and the `token` function from
 [Security](#security).
 
@@ -312,7 +320,8 @@ The pull works once the GHCR package is public. Until then, or without a login, 
   order. A code change rebuilds and transfers only the last layer, which is small.
 - **User.** The process runs as UID 10001 without a login shell. The files belong to root, so it cannot change them.
 - **Memory.** The heap may use 75% of the memory limit of the container, which is 768 MB in `compose.yaml`. More JVM
-  options can be passed in the environment variable `JAVA_TOOL_OPTIONS`.
+  options can be passed in the environment variable `JAVA_TOOL_OPTIONS`. If the memory still runs out, the JVM exits
+  instead of running on with dead threads, and Compose restarts the container.
 - **Health check.** Docker asks `/livez`, which does not depend on the database: a restart would not repair that.
 - **Shutdown.** `docker stop` lets running requests finish. Compose waits 40 seconds before it kills the process, longer
   than the 30 seconds that Spring Boot allows them.
@@ -320,7 +329,8 @@ The pull works once the GHCR package is public. Until then, or without a login, 
 Two jobs in [ci.yml](.github/workflows/ci.yml) run after the tests. `image-scan` builds the amd64 image and scans it with
 [Trivy](https://trivy.dev); a critical vulnerability that already has a fix fails the job. On `main`, `image-push` then
 builds both architectures and pushes them. Only this second job may write packages. The arm64 image contains the same jar
-but is not scanned itself.
+but is not scanned itself. [Dependabot](.github/dependabot.yml) proposes updates every week, which also keeps the pinned
+actions and the digests of the base images current.
 
 In the Compose network the container reaches Kafka at `kafka:29092`, a second listener next to `localhost:9092` for the
 host, and gets Keycloak's signing keys from `keycloak:8080`. Tokens still come from <http://localhost:8180>, so all

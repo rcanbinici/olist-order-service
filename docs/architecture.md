@@ -244,6 +244,17 @@ dashboard. Known limits:
   increase only between two values, so `rate()` panels miss that first step. The service's own counters are registered
   at 0 when it starts and do not have this problem.
 
+## Malformed requests
+
+Errors are problem details (`application/problem+json`), also when Spring Security's firewall rejects a request before it
+reaches a controller, for example because of `//`, `/./` or `;` in the path. Known limit:
+
+- **Tomcat answers some requests itself, with a short HTML page.** It rejects what it cannot parse before any code of the
+  service sees it: control characters in the request line or a header; characters that must be encoded, such as `<`, `"`,
+  `{`, `\` or non-ASCII ones, in the path or query; an invalid escape such as `%zz`; and the encoded characters `%2F`,
+  `%5C` and `%00` in the path. The status is 400, and the page names neither the Tomcat version nor the reason. This
+  is the same on both ports. Normal clients do not send such requests, so there is no workaround.
+
 ## Security
 
 Keycloak authenticates the users and issues JWT access tokens. The service is an OAuth2 resource server: it keeps no

@@ -78,7 +78,9 @@ Other facts that shaped the design:
 
    Client mistakes never cause a 500, including unknown enum values, unparseable timestamps, years PostgreSQL
    cannot store and page numbers that overflow the query offset. An unexpected error is logged and answered
-   with `internal-error` without details.
+   with `internal-error` without details. Since M8 this also holds for requests that Spring Security's
+   firewall rejects: they get 400 `malformed-request`. Requests that Tomcat rejects before the application
+   runs still get Tomcat's HTML 400; see [Malformed requests](../architecture.md#malformed-requests).
 
 6. **Concurrent updates give 409 through the existing `@Version`.** ETags with `If-Match` were not added:
    they protect free-form edits against lost updates, but this API only has commands that are checked against
@@ -95,7 +97,9 @@ Other facts that shaped the design:
    always have two decimals. Validation messages are English whatever the machine's or the client's locale.
 
 9. **API description:** springdoc-openapi 3.3.1 serves the OpenAPI document and Swagger UI; enum values and
-   every documented error response are tested so the description cannot drift from the code.
+   every documented error response are tested so the description cannot drift from the code. Since M8 the
+   `prod` profile switches the OpenAPI document and Swagger UI off, and every documented error response has
+   an example that the real handler builds.
 
 ## Consequences
 
@@ -116,4 +120,5 @@ Other facts that shaped the design:
   breaking change is needed.
 - **Known gaps:** an unparseable `page` or `size` falls back to the defaults (Spring Data's behaviour);
   Swagger UI is enabled in every profile and should be switched off in production; the catch-all handler for
-  unexpected errors must not swallow security exceptions once authorisation is added.
+  unexpected errors must not swallow security exceptions once authorisation is added. Since M8, the `prod`
+  profile switches Swagger UI and the OpenAPI document off.
