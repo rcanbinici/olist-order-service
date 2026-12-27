@@ -1,5 +1,47 @@
 # Architecture
 
+## Components
+
+```mermaid
+flowchart LR
+    clients["API clients<br/>(Swagger UI, curl)"]
+    replayer["Replayer<br/>(Olist history)"]
+    keycloak["Keycloak"]
+    subgraph service ["Order service"]
+        api["REST API<br/>port 8080"]
+        application["Application"]
+        domain["Domain"]
+        relay["Outbox relay"]
+        management["Health and metrics<br/>port 8081"]
+        api --> application --> domain
+    end
+    postgres[("PostgreSQL<br/>orders, outbox,<br/>idempotency keys")]
+    redis[("Redis<br/>order detail cache")]
+    kafka[["Kafka topic<br/>orders.events"]]
+    consumers["Later consumers"]
+    prometheus["Prometheus"]
+    grafana["Grafana"]
+
+    clients -- "requests with a token" --> api
+    replayer -- "requests with a token" --> api
+    clients -. "get a token" .-> keycloak
+    replayer -. "get a token" .-> keycloak
+    api -. "get the signing keys" .-> keycloak
+    application -- "orders and events,<br/>one transaction" --> postgres
+    application -- "cache order details" --> redis
+    relay -- "read unpublished events" --> postgres
+    relay -- "publish" --> kafka
+    kafka -.-> consumers
+    prometheus -- "scrape" --> management
+    grafana -- "query" --> prometheus
+    style consumers stroke-dasharray: 5 5
+```
+
+The REST API, the application layer, the domain and the outbox relay are one Spring Boot process. The domain does no
+input or output itself: the application layer loads and saves orders through repositories. The service works without
+Redis and Kafka, and needs Keycloak only for signing keys it does not have yet. Dashed arrows are the traffic for tokens
+and keys, and the consumers that come in later projects.
+
 ## Database schema
 
 ```mermaid
