@@ -6,13 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+# Every action is pinned to a commit, because a tag can be moved to other code. The comment names its version.
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -21,7 +22,7 @@ jobs:
       # Runs unit tests (Surefire) and integration tests (Failsafe, Testcontainers) plus the JaCoCo report.
       - run: ./mvnw -B verify
 
-      - uses: codecov/codecov-action@v7
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         # Coverage upload is informational: a missing CODECOV_TOKEN or a Codecov outage must not fail CI.
         continue-on-error: true
         with:
@@ -33,9 +34,9 @@ jobs:
   replayer:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -43,15 +44,14 @@ jobs:
 
       - run: ./mvnw -B -f replayer/pom.xml verify
 
-  # In both image jobs, the actions of other owners are pinned to a commit, because a tag can be moved to other code. The
-  # scan has a job of its own, so that the scanner never runs with a token that may push packages.
+  # The scan has a job of its own, so that the scanner never runs with a token that may push packages.
   image-scan:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -80,7 +80,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Only for the runtime stage of the arm64 image. The build stage always runs natively.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
