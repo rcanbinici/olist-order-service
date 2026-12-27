@@ -55,7 +55,7 @@ Target: M1–M3 before 2 January; M4–M8 between 18 January and 14 February.
 
 ## M8 — Operations and showcase
 - [x] Micrometer → Prometheus → Grafana dashboard in Compose
-- [ ] Docker image (layered jar or buildpacks) pushed to GHCR from CI; Codecov badge
-- [ ] docs/architecture.md: component diagram, order-lifecycle state diagram, outbox sequence diagram (Mermaid)
-- [ ] README complete: architecture diagram, results with numbers and screenshots, quickstart, decisions
-- [ ] repo public and pinned
+- [x] Docker image (layered jar or buildpacks) pushed to GHCR from CI; Codecov badge
+- [x] docs/architecture.md: component diagram, order-lifecycle state diagram, outbox sequence diagram (Mermaid)
+- [x] README complete: architecture diagram, results with numbers and screenshots, quickstart, decisions
+- [x] repo public and pinned

@@ -1,11 +1,58 @@
 # olist-order-service
 
+[![CI](https://github.com/rcanbinici/olist-order-service/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rcanbinici/olist-order-service/actions/workflows/ci.yml)
+[![Codecov](https://codecov.io/gh/rcanbinici/olist-order-service/branch/main/graph/badge.svg)](https://codecov.io/gh/rcanbinici/olist-order-service)
+
 Production-style Spring Boot 4 service for orders and payments on ~100k real e-commerce orders,
 publishing every change to Kafka through a transactional outbox.
 
-> Work in progress — see [docs/PLAN.md](docs/PLAN.md).
+## Highlights
+- **Import:** 99,441 orders, 448,192 rows in all tables, in about 57 seconds, with exact row counts and no rejected rows
+  ([bulk import](#bulk-import-m3)).
+- **Reads:** p95 of the newest orders from 96 ms to 26 ms, with 3 SQL statements instead of 22; order details from the
+  cache in 3 ms, before 9 ms ([read performance](#read-performance-m6)).
+- **Events:** Kafka stopped for 62 seconds during a replay; up to 192 events waited in the outbox, and all 584 were
+  published ([operations](#operations-m8)).
+- **Tests:** 334 unit and 112 integration tests in the service, 72 tests in the replayer
+  ([quickstart](#quickstart)).
+- **Image:** amd64 and arm64; CI fails on a critical vulnerability that has a fix ([container image](#container-image)).
 
 ## Architecture
+```mermaid
+flowchart LR
+    clients["API clients<br/>(Swagger UI, curl)"]
+    replayer["Replayer<br/>(Olist history)"]
+    keycloak["Keycloak"]
+    subgraph service ["Order service"]
+        api["REST API<br/>port 8080"]
+        application["Application"]
+        domain["Domain"]
+        relay["Outbox relay"]
+        management["Health and metrics<br/>port 8081"]
+        api --> application --> domain
+    end
+    postgres[("PostgreSQL<br/>orders, outbox,<br/>idempotency keys")]
+    redis[("Redis<br/>order detail cache")]
+    kafka[["Kafka topic<br/>orders.events"]]
+    consumers["Later consumers"]
+    prometheus["Prometheus"]
+    grafana["Grafana"]
+
+    clients -- "requests with a token" --> api
+    replayer -- "requests with a token" --> api
+    clients -. "get a token" .-> keycloak
+    replayer -. "get a token" .-> keycloak
+    api -. "get the signing keys" .-> keycloak
+    application -- "orders and events,<br/>one transaction" --> postgres
+    application -- "cache order details" --> redis
+    relay -- "read unpublished events" --> postgres
+    relay -- "publish" --> kafka
+    kafka -.-> consumers
+    prometheus -- "scrape" --> management
+    grafana -- "query" --> prometheus
+    style consumers stroke-dasharray: 5 5
+```
+
 Database schema (ER diagram), the Order aggregate, the import flow, the cache, the outbox and the security rules are
 described in [docs/architecture.md](docs/architecture.md).
 
@@ -44,7 +91,6 @@ because it only checks keys. The data-quality issues found in the source are imp
 delivered without a delivery date.
 
 Measured on a Windows laptop (16 GB RAM) with PostgreSQL 17 in Docker Desktop, Java 25 and a chunk size of 1,000.
-Dashboards (M8) follow later.
 
 ### Read performance (M6)
 
@@ -67,15 +113,57 @@ before; now it is 600–1,100/s, median 800/s, without the cache and at least 3,
 the same laptop. Method, query plans and limits are in [docs/performance.md](docs/performance.md); the scripts are in
 [perf/](perf/README.md).
 
+### Events (M7)
+
+Drills on the local stack, described in [ADR-0007](docs/adr/0007-order-events.md):
+
+- **No event was lost** when Kafka was down at the start of the application, when the application was killed while the
+  relay was running, and when Kafka was recreated.
+- **The order was kept.** The events of every replayed order arrived in Kafka with the versions 0..n, without gaps or
+  repeats.
+- **No order was created twice.** A create that was repeated with its idempotency key returned the existing order.
+
+### Operations (M8)
+
+A [replay](#replayer) of 100 orders against the service in its container, at 2.5 requests per second. Kafka was stopped
+after one minute, for 62 seconds:
+
+![Grafana: orders are accepted while unpublished events rise and then drain](docs/images/grafana-replay.png)
+
+*The replay in Grafana: orders are still accepted while Kafka is down, the unpublished events rise, and they drain when
+it is back.*
+
+| Measurement | Result |
+|---|---|
+| Orders created, status changes | 99 (one more has no items and was skipped), 485 |
+| Events published | 584 of 584, for every order with the versions 0..n |
+| Most unpublished events | 192; 2 were left 14 seconds after the command that started Kafka again |
+| Highest memory use of the container | 476 MiB of 768 MiB, in 94 samples of `docker stats` over four minutes |
+| `docker compose stop app`, without load | 1.3 to 2.2 seconds, three runs |
+| Exit code when the heap runs out | 3, tried with a heap of 24 MB; the restart policy in Compose starts the container again |
+| Image layers, unpacked (`docker history`) | application 238 kB, dependencies 103 MB, everything 461 MB |
+
+The image runs as a user without root rights. CI builds it for amd64 and arm64 and fails on a critical vulnerability
+that has a fix. Requests that Spring Security's firewall rejects, for example because of `//` in the path, used to get a
+misleading 401 and now get a 400 with problem details. The reasons are in [ADR-0008](docs/adr/0008-operations.md).
+
 ## Quickstart
-Requires Java 25 and Docker.
+Requires Java 25 and Docker. The commands in this README are for Bash; on Windows, use Git Bash.
 
 ```bash
 cp .env.example .env   # then set your own credentials
 docker compose up -d
 ./mvnw spring-boot:run
+```
+
+The application keeps running in this terminal; Ctrl+C stops it. When it has started, this answers `{"status":"UP"}` in
+a second terminal:
+
+```bash
 curl http://localhost:8080/readyz
 ```
+
+The database is empty at first. The examples below need the Olist orders; [Data](#data) describes the import.
 
 Or run the service as a container too, which needs only Docker:
 
@@ -86,7 +174,8 @@ docker compose --profile app up -d --build
 Port 8080 is taken by either the application on the host or the container, not both: stop one before starting the other,
 the container with `docker compose stop app`. See [Container image](#container-image).
 
-Run all tests (Docker must be running): `./mvnw verify`
+Run all tests (Docker must be running): `./mvnw verify`. These are 334 unit and 112 integration tests; the
+[replayer](#replayer) has 72 tests of its own.
 
 ## Security
 `docker compose up -d` starts PostgreSQL, Redis, Kafka, the [monitoring](#monitoring) and a Keycloak at
@@ -206,7 +295,8 @@ curl http://localhost:8080/api/orders/54282e97f61c23b78330c15b154c867d \
 ```
 
 List the orders that were purchased in August 2018 and are still marked shipped, oldest first. The list contains
-only orders the caller may see, which for an admin is all of them. All filters are optional; `purchasedFrom` is inclusive and `purchasedTo` exclusive. A page has 20 orders by default and at most 100:
+only orders the caller may see, which for an admin is all of them. All filters are optional; `purchasedFrom` is
+inclusive and `purchasedTo` exclusive. A page has 20 orders by default and at most 100:
 
 ```bash
 curl -H "Authorization: Bearer $(token admin1)" \
@@ -388,6 +478,7 @@ with `MANAGEMENT_ADDRESS=0.0.0.0` there, and keep the port closed to other machi
 - [ADR-0005: Security](docs/adr/0005-security.md)
 - [ADR-0006: Read performance](docs/adr/0006-read-performance.md)
 - [ADR-0007: Order events](docs/adr/0007-order-events.md)
+- [ADR-0008: Operations](docs/adr/0008-operations.md)
 
 ## Data
 [Olist Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),
@@ -404,4 +495,5 @@ docker compose up -d
 
 The application imports the files, prints a report and exits; the exit code is not zero if the import failed.
 The report is also written to `data/import-report.md`, and skipped rows to `data/import-rejects.csv`.
-Running the import again does not duplicate or change existing data.
+Running the import again does not duplicate or change existing data. This also holds when an import was interrupted, for
+example with Ctrl+C: start it again, and it completes with the same row counts.
