@@ -57,7 +57,7 @@ class OrderController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Create an order with its lines and payments")
+	@Operation(operationId = "create", summary = "Create an order with its lines and payments")
 	@ApiResponse(responseCode = "201",
 			description = "Order created, now or by an earlier request with the same Idempotency-Key",
 			headers = @Header(name = IDEMPOTENT_REPLAYED,
@@ -84,7 +84,7 @@ class OrderController {
 	}
 
 	@GetMapping("/{id}")
-	@Operation(summary = "Get one order")
+	@Operation(operationId = "get", summary = "Get one order")
 	@ApiResponse(responseCode = "200", description = "The order")
 	@BadRequestResponse
 	@NotFoundResponse
@@ -94,7 +94,7 @@ class OrderController {
 	}
 
 	@GetMapping
-	@Operation(summary = "List orders",
+	@Operation(operationId = "list", summary = "List orders",
 			description = "Lists only orders the caller may see. Filters are combined with AND. "
 					+ "Orders can be sorted only by purchasedAt, newest first by default.")
 	@ApiResponse(responseCode = "200", description = "One page of orders")
@@ -113,7 +113,7 @@ class OrderController {
 	}
 
 	@PostMapping("/{id}/status-changes")
-	@Operation(summary = "Move an order to its next status")
+	@Operation(operationId = "changeStatus", summary = "Move an order to its next status")
 	@ApiResponse(responseCode = "200", description = "The changed order")
 	@BadRequestResponse
 	@NotFoundResponse

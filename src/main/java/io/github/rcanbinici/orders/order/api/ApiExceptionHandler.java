@@ -102,7 +102,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail handle(OrderCreationNotPermittedException ex) {
-		return Problems.of(HttpStatus.FORBIDDEN, "forbidden", "Forbidden", ex.getMessage());
+		return Problems.forbidden(ex.getMessage());
 	}
 
 	@ExceptionHandler
@@ -120,11 +120,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	// Spring Security checks a header only when it is read. If a controller reads it, the exception for control
-	// characters arrives here.
+	// characters arrives here; everything else that the firewall rejects never gets to Spring MVC.
 	@ExceptionHandler
 	ProblemDetail handle(RequestRejectedException ex) {
-		return Problems.of(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request",
-				"The request contains characters that are not allowed");
+		return Problems.rejectedRequest();
 	}
 
 	// Without this, the handler below would answer 500. Thrown again, they reach Spring Security's filter, which
@@ -171,19 +170,14 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 			HttpStatusCode status, WebRequest request) {
 		String parameter = ex instanceof MethodArgumentTypeMismatchException mismatch ? mismatch.getName()
 				: ex.getPropertyName();
-		return handleExceptionInternal(ex, invalidParameter("Parameter '%s' has an invalid value".formatted(parameter)),
-				headers, status, request);
+		return handleExceptionInternal(ex, invalidValue(parameter), headers, status, request);
 	}
 
 	@Override
 	protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
 		String field = ex.getCause() instanceof JacksonException cause ? fieldPath(cause) : "";
-		String detail = field.isEmpty() ? "The request body is missing or is not valid JSON"
-				: "The request body has an invalid value at '%s'".formatted(field);
-		return handleExceptionInternal(ex,
-				Problems.of(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", detail), headers, status,
-				request);
+		return handleExceptionInternal(ex, unreadableBody(field), headers, status, request);
 	}
 
 	/** Gives the errors Spring describes itself, such as 405 or 415, a type named after their status. */
@@ -199,6 +193,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	private ResponseEntity<Object> validationFailed(Exception ex, List<InvalidField> errors, HttpHeaders headers,
 			HttpStatusCode status, WebRequest request) {
+		return handleExceptionInternal(ex, validationFailed(errors), headers, status, request);
+	}
+
+	static ProblemDetail validationFailed(List<InvalidField> errors) {
 		ProblemDetail problem = Problems.of(HttpStatus.BAD_REQUEST, "validation-failed", "Validation failed",
 				"The request has invalid fields.");
 		// Validators report in no fixed order.
@@ -206,7 +204,17 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 				errors.stream()
 					.sorted(Comparator.comparing(InvalidField::field).thenComparing(InvalidField::message))
 					.toList());
-		return handleExceptionInternal(ex, problem, headers, status, request);
+		return problem;
+	}
+
+	/** The field is empty if the body as a whole cannot be read. */
+	static ProblemDetail unreadableBody(String field) {
+		return Problems.malformedRequest(field.isEmpty() ? "The request body is missing or is not valid JSON"
+				: "The request body has an invalid value at '%s'".formatted(field));
+	}
+
+	static ProblemDetail invalidValue(String parameter) {
+		return invalidParameter("Parameter '%s' has an invalid value".formatted(parameter));
 	}
 
 	/** The caller knows a header by its own name, not by the name of the Java parameter. */

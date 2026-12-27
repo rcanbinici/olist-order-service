@@ -18,6 +18,8 @@ services:
       # The default 127.0.0.1 would be this container itself. Prometheus connects through the Compose network.
       MANAGEMENT_ADDRESS: 0.0.0.0
     mem_limit: 768m
+    # The JVM exits when it runs out of memory (see the Dockerfile), and this starts it again.
+    restart: unless-stopped
     # Spring waits up to 30 seconds for running requests. Docker's default of 10 seconds would kill them.
     stop_grace_period: 40s
     ports:
@@ -114,7 +116,8 @@ services:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
       # A real request, because the port can be open before the broker answers. It starts a small JVM, so not too often.
-      test: ['CMD-SHELL', 'KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092']
+      # Without a broker the tool would retry for a minute; "timeout" ends it before Docker gives up on the check.
+      test: ['CMD-SHELL', 'KAFKA_HEAP_OPTS=-Xmx64m timeout 8 /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server localhost:9092']
       interval: 15s
       timeout: 10s
       retries: 10

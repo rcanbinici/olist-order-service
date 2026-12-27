@@ -20,6 +20,28 @@ public final class Problems {
 		return problem;
 	}
 
+	public static ProblemDetail unauthorized() {
+		return of(HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized", "The request needs a valid bearer token.");
+	}
+
+	public static ProblemDetail forbidden(String detail) {
+		return of(HttpStatus.FORBIDDEN, "forbidden", "Forbidden", detail);
+	}
+
+	/** For a caller whose role does not allow the request at all. */
+	public static ProblemDetail forbidden() {
+		return forbidden("The caller may not make this request.");
+	}
+
+	public static ProblemDetail malformedRequest(String detail) {
+		return of(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", detail);
+	}
+
+	/** For what Spring Security's firewall rejects. The rejected input is not repeated, because it may be an attack. */
+	public static ProblemDetail rejectedRequest() {
+		return malformedRequest("The request path, method or a header is not allowed");
+	}
+
 	public static URI type(String name) {
 		return URI.create(TYPE_PREFIX + name);
 	}

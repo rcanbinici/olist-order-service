@@ -2,6 +2,8 @@ package io.github.rcanbinici.orders.shared.security;
 
 import java.util.function.Supplier;
 
+import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
@@ -26,6 +28,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
+import org.springframework.security.web.firewall.CompositeRequestRejectedHandler;
+import org.springframework.security.web.firewall.ObservationMarkingRequestRejectedHandler;
+import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -82,6 +87,20 @@ public class SecurityConfiguration {
 			// add the token to every request, which another site cannot do.
 			.csrf(AbstractHttpConfigurer::disable)
 			.build();
+	}
+
+	/**
+	 * Answers what the firewall rejects before the chains above, on both ports. The default handler forwards to /error,
+	 * which the chain denies, so the client would get a 401. As in the default, the first handler marks the request in
+	 * the metrics as rejected.
+	 */
+	@Bean
+	RequestRejectedHandler requestRejectedHandler(JsonMapper jsonMapper,
+			ObjectProvider<ObservationRegistry> observationRegistry) {
+		return new CompositeRequestRejectedHandler(
+				new ObservationMarkingRequestRejectedHandler(
+						observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP)),
+				new SecurityProblems(jsonMapper));
 	}
 
 	/**
